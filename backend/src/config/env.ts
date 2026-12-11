@@ -31,7 +31,6 @@ function readJwtKey(filename: "private.pem" | "public.pem"): string {
     if (!key.trim()) {
       throw new Error("key file is empty");
     }
-    console.log(`✅ Loaded JWT key from backend/keys/${filename}`);
     return key;
   } catch (error) {
     throw new Error(

@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { verifyJwt } from "@/utils/jwt.js";
+import { verifyJwt } from "@/utils/token.js";
 import { pool } from "@/db.js";
 
 export interface AuthUser {

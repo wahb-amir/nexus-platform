@@ -5,6 +5,7 @@ dist/
 coverage/
 .env*
 !.env.example
+backend/keys/
 *.tsbuildinfo
 .pnpm-debug.log*
 .DS_Store

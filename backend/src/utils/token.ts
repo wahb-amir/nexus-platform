@@ -1,6 +1,7 @@
 import jwt from "jsonwebtoken";
 import { env } from "@/config/env.js";
 import { z } from "zod";
+import crypto from "node:crypto";
 
 
 type JwtPayload = {
@@ -41,3 +42,11 @@ export function verifyJwt<T>(token: string): T | null {
   }
 }
 
+
+export function generateOpaqueRefreshToken(){
+  return crypto.randomBytes(32).toString("hex");
+}
+
+export function hashToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}

@@ -10,8 +10,6 @@ const HASH_OPTIONS: HashOptions = {
 export async function hashPassword(password: string): Promise<string> {
   return argon2.hash(password, HASH_OPTIONS);
 }
-// $argon2id$v=19$m=19456,t=2,p=1$mHDw9WEHqx8NhBvFeFfF8w$j6YYwQMGVvMAvJA/N9C/elkN8nZSjKbRMoZb+6N9VLY
-
 
 export async function verifyPassword(
   hash: string,

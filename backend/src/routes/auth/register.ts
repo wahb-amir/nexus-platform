@@ -1,0 +1,51 @@
+import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
+import { pool } from "@/db.js";
+import { hashPassword } from "@/utils/password.js";
+import { generateOTP, hashToken } from "@/utils/token.js";
+import { randomUUID } from "node:crypto";
+
+const RegisterRequestBodySchema = z.object({
+  username: z.string().trim().min(3).max(32),
+  email: z.string().trim().pipe(z.email()),
+  password: z.string().min(8).max(32),
+});
+
+interface RegisterRequestBody {
+  username: string;
+  email: string;
+  password: string;
+}
+
+const registerRouter: FastifyPluginAsync = async (fastify) => {
+  fastify.post<{ Body: RegisterRequestBody }>(
+    "/register",
+    async (request, reply) => {
+      const parsedBody = RegisterRequestBodySchema.safeParse(request.body);
+      if (!parsedBody.success) {
+        return reply.code(400).send({ error: "Invalid request body" });
+      }
+
+      const { username, email, password } = parsedBody.data;
+      const passwordHash = await hashPassword(password);
+
+      const userResult = await pool.query<{ id: string }>(
+        "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING id",
+        [username, email.toLowerCase(), passwordHash],
+      );
+      const otp = generateOTP();
+      const hashedOtp = hashToken(otp);
+      const challengeId = randomUUID();
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+      await pool.query(
+        "INSERT INTO email_verification_otps (user_id, otp_hash, challenge_id, expires_at) VALUES ($1, $2, $3, $4)",
+        [userResult.rows[0].id, hashedOtp, challengeId, expiresAt],
+      );
+
+    //   TODO implement email sending logic here, using the `otp` and `challengeId` to verify the user's email address.
+      return reply.code(201).send({ message: "Registration successful" });
+    },
+  );
+};
+
+export default registerRouter;

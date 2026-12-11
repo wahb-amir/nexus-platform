@@ -9,7 +9,7 @@ create TABLE users (
     password_hash VARCHAR(255) NOT NULL,
     role user_role NOT NULL DEFAULT 'user',
     status user_status NOT NULL DEFAULT 'unverified',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE permissions (
@@ -19,7 +19,7 @@ CREATE TABLE permissions (
 );
 
 CREATE TABLE role_permissions (
-    role VARCHAR(32) NOT NULL,
+    role user_role NOT NULL,
     permission_id UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
     PRIMARY KEY (role, permission_id)
 );

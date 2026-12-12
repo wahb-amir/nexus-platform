@@ -15,7 +15,8 @@ export function createEmailJobsRepository(pool: Pool) {
     const {
       type,
       recipient,
-      templateId,
+      templateName,
+      templateVersion = null,
       payload = {},
       idempotencyKey,
       maxAttempts = DEFAULT_MAX_ATTEMPTS,
@@ -23,6 +24,15 @@ export function createEmailJobsRepository(pool: Pool) {
 
     const { rows } = await pool.query<EmailJob>(
       `
+      WITH tpl AS (
+        SELECT id
+        FROM email_templates
+        WHERE name = $3
+          AND is_active = true
+          AND ($4::integer IS NULL OR version = $4::integer)
+        ORDER BY version DESC
+        LIMIT 1
+      )
       INSERT INTO email_jobs (
         type,
         recipient,
@@ -31,7 +41,14 @@ export function createEmailJobsRepository(pool: Pool) {
         idempotency_key,
         max_attempts
       )
-      VALUES ($1, $2, $3, $4, $5, $6)
+      SELECT
+        $1,
+        $2,
+        tpl.id,
+        $5,
+        $6,
+        $7
+      FROM tpl
 
       ON CONFLICT (idempotency_key)
       DO UPDATE SET
@@ -42,16 +59,25 @@ export function createEmailJobsRepository(pool: Pool) {
       [
         type,
         recipient,
-        templateId,
+        templateName,
+        templateVersion,
         JSON.stringify(payload),
         idempotencyKey,
         maxAttempts,
       ],
     );
 
+    if (!rows[0]) {
+      throw new Error(
+        `Active email template not found: "${templateName}"${
+          templateVersion !== null ? ` (v${templateVersion})` : ""
+        }`,
+      );
+    }
+
     return rows[0];
   }
-
+  
   async function claimNextEmailJob(
   workerId: string,
   leaseSeconds = DEFAULT_LEASE_SECONDS,

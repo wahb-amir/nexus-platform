@@ -18,7 +18,8 @@ export type EmailErrorCode =
 export interface EnqueueEmailInput {
   type: string;
   recipient: string;
-  templateId: string;
+  templateName: string;
+  templateVersion?: number;
   payload?: Record<string, unknown>;
   idempotencyKey: string;
   maxAttempts?: number;

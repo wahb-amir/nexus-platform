@@ -40,7 +40,7 @@ CREATE TABLE email_jobs (
         REFERENCES email_templates(id)
         ON DELETE RESTRICT,
 
-    payload JSONB NOT NULL DEFAULT '{}'::jsonb;
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
 
     -- Job lifecycle
     status email_job_status NOT NULL DEFAULT 'pending',

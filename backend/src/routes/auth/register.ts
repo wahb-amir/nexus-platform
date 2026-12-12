@@ -4,7 +4,8 @@ import { pool } from "@/db.js";
 import { hashPassword } from "@/utils/password.js";
 import { generateOTP, hashToken } from "@/utils/token.js";
 import { randomUUID } from "node:crypto";
-
+import { createEmailJobsRepository } from "@/module/email/index.js";
+import { env } from "@/config/env.js";
 const RegisterRequestBodySchema = z.object({
   username: z.string().trim().min(3).max(32),
   email: z.string().trim().pipe(z.email()),
@@ -18,6 +19,7 @@ interface RegisterRequestBody {
 }
 
 const registerRouter: FastifyPluginAsync = async (fastify) => {
+  const emailJobsRepository = createEmailJobsRepository(pool);
   fastify.post<{ Body: RegisterRequestBody }>(
     "/register",
     async (request, reply) => {
@@ -36,13 +38,28 @@ const registerRouter: FastifyPluginAsync = async (fastify) => {
       const otp = generateOTP();
       const hashedOtp = hashToken(otp);
       const challengeId = randomUUID();
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+      const expiresMinutes = 10;
+      const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
+
       await pool.query(
         "INSERT INTO email_verification_otps (user_id, otp_hash, challenge_id, expires_at) VALUES ($1, $2, $3, $4)",
         [userResult.rows[0].id, hashedOtp, challengeId, expiresAt],
       );
 
-    //   TODO implement email sending logic here, using the `otp` and `challengeId` to verify the user's email address.
+      await emailJobsRepository.enqueueEmailJob({
+        type: "account_activation",
+        recipient: email,
+        templateName: "account_activation",
+        payload: {
+          user_name: username,
+          otp,
+          challenge_id: challengeId,
+          verification_url: `${env.APP_URL}/activate?challengeId=${challengeId}`,
+          expires_in: `${expiresMinutes} minutes`,
+          year: new Date().getFullYear(),
+        },
+        idempotencyKey: `account_activation:${challengeId}`,
+      });
       return reply.code(201).send({ message: "Registration successful" });
     },
   );

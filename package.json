@@ -7,7 +7,7 @@
     "node": ">=20.9.0"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter frontend --filter @nexus/backend dev",
+    "dev": "pnpm --parallel --filter frontend --filter @nexus/backend dev & pnpm run run:email_worker & wait",
     "dev:frontend": "pnpm --filter frontend dev",
     "dev:backend": "pnpm --filter @nexus/backend dev",
     "run:email_worker": "pnpm --filter @nexus/backend run run:email_worker",

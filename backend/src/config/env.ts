@@ -10,6 +10,7 @@ const envSchema = z.object({
   DATABASE_URL: z.url().default("postgres://postgres:password@localhost:5432/nexus?schema=public"),
   EMAIL_FROM: z.string(),
   RESEND_API_KEY: z.string().min(1),
+  APP_URL: z.url(),
 });
 
 const parsed = envSchema.safeParse(process.env);

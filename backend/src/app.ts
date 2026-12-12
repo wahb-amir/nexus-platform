@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import authRouter from "@/routes/auth/index.js";
+import helmet from '@fastify/helmet';
 
 export function buildApp() {
   const app = Fastify({
@@ -56,6 +57,8 @@ export function buildApp() {
 
     return reply.code(statusCode).send({ error: "Request failed" });
   });
+
+  app.register(helmet);
 
   app.register(cookie);
   app.register(authRouter, { prefix: "/auth" });

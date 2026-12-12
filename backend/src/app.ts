@@ -20,6 +20,43 @@ export function buildApp() {
           },
   });
 
+  app.setErrorHandler((error, request, reply) => {
+    const isUniqueViolation =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "23505";
+    const errorStatusCode =
+      typeof error === "object" && error !== null && "statusCode" in error
+        ? error.statusCode
+        : undefined;
+    const isClientError =
+      typeof errorStatusCode === "number" &&
+      Number.isInteger(errorStatusCode) &&
+      errorStatusCode >= 400 &&
+      errorStatusCode < 500;
+
+    if (isUniqueViolation) {
+      request.log.warn("Request conflict");
+    } else if (isClientError) {
+      request.log.warn("Request rejected");
+    } else {
+      request.log.error({ err: error }, "Request failed");
+    }
+
+    const statusCode =
+      isUniqueViolation
+        ? 409
+        : typeof errorStatusCode === "number" &&
+            Number.isInteger(errorStatusCode) &&
+            errorStatusCode >= 400 &&
+            errorStatusCode < 600
+          ? errorStatusCode
+          : 500;
+
+    return reply.code(statusCode).send({ error: "Request failed" });
+  });
+
   app.register(cookie);
   app.register(authRouter, { prefix: "/auth" });
 

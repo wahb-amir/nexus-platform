@@ -69,16 +69,22 @@ const refreshRouter: FastifyPluginAsync = async (fastify) => {
 
       const presentedTokenHash = hashToken(cookies.data.refresh_token);
       if (session.refresh_token_hash.trim() !== presentedTokenHash) {
-        const replayResult = await client.query<{ detected: boolean }>(
-          `SELECT EXISTS (
-             SELECT 1
-             FROM session_refresh_token_history
-             WHERE sid = $1 AND refresh_token_hash = $2
-           ) AS detected`,
+        const replayResult = await client.query<{ recently_consumed: boolean }>(
+          `SELECT consumed_at > statement_timestamp() - INTERVAL '10 seconds' AS recently_consumed
+           FROM session_refresh_token_history
+           WHERE sid = $1 AND refresh_token_hash = $2`,
           [cookies.data.session_id, presentedTokenHash],
         );
 
-        if (replayResult.rows[0]?.detected) {
+        const consumedToken = replayResult.rows[0];
+        if (consumedToken?.recently_consumed) {
+          await client.query("ROLLBACK");
+          return reply.code(409).send({
+            error: "Refresh recently completed; retry with the updated cookies",
+          });
+        }
+
+        if (consumedToken) {
           await client.query(
             "UPDATE sessions SET revoked_at = NOW() WHERE sid = $1",
             [cookies.data.session_id],
@@ -104,8 +110,8 @@ const refreshRouter: FastifyPluginAsync = async (fastify) => {
       );
 
       await client.query(
-        `INSERT INTO session_refresh_token_history (refresh_token_hash, sid)
-         VALUES ($1, $2)`,
+        `INSERT INTO session_refresh_token_history (refresh_token_hash, sid, consumed_at)
+         VALUES ($1, $2, clock_timestamp())`,
         [presentedTokenHash, cookies.data.session_id],
       );
       const updateResult = await client.query(

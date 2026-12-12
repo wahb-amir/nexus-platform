@@ -31,35 +31,58 @@ const registerRouter: FastifyPluginAsync = async (fastify) => {
       const { username, email, password } = parsedBody.data;
       const passwordHash = await hashPassword(password);
 
-      const userResult = await pool.query<{ id: string }>(
-        "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING id",
-        [username, email.toLowerCase(), passwordHash],
-      );
-      const otp = generateOTP();
-      const hashedOtp = hashToken(otp);
-      const challengeId = randomUUID();
-      const expiresMinutes = 10;
-      const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
 
-      await pool.query(
-        "INSERT INTO email_verification_otps (user_id, otp_hash, challenge_id, expires_at) VALUES ($1, $2, $3, $4)",
-        [userResult.rows[0].id, hashedOtp, challengeId, expiresAt],
-      );
+        const userResult = await client.query<{ id: string }>(
+          "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING id",
+          [username, email.toLowerCase(), passwordHash],
+        );
+        const otp = generateOTP();
+        const hashedOtp = hashToken(otp);
+        const challengeId = randomUUID();
+        const expiresMinutes = 10;
+        const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
 
-      await emailJobsRepository.enqueueEmailJob({
-        type: "account_activation",
-        recipient: email,
-        templateName: "account_activation",
-        payload: {
-          user_name: username,
-          otp,
-          challenge_id: challengeId,
-          verification_url: `${env.APP_URL}/activate?challengeId=${challengeId}`,
-          expires_in: `${expiresMinutes} minutes`,
-          year: new Date().getFullYear(),
-        },
-        idempotencyKey: `account_activation:${challengeId}`,
-      });
+        await client.query(
+          "INSERT INTO email_verification_otps (user_id, otp_hash, challenge_id, expires_at) VALUES ($1, $2, $3, $4)",
+          [userResult.rows[0].id, hashedOtp, challengeId, expiresAt],
+        );
+
+        await emailJobsRepository.enqueueEmailJob(
+          {
+            type: "account_activation",
+            recipient: email,
+            templateName: "account_activation",
+            payload: {
+              user_name: username,
+              otp,
+              challenge_id: challengeId,
+              verification_url: `${env.APP_URL}/activate?challengeId=${challengeId}`,
+              expires_in: `${expiresMinutes} minutes`,
+              year: new Date().getFullYear(),
+            },
+            idempotencyKey: `account_activation:${challengeId}`,
+          },
+          client,
+        );
+
+        await client.query("COMMIT");
+      } catch (error) {
+        try {
+          await client.query("ROLLBACK");
+        } catch (rollbackError) {
+          request.log.error(
+            { err: rollbackError },
+            "Failed to roll back registration transaction",
+          );
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+
       return reply.code(201).send({ message: "Registration successful" });
     },
   );

@@ -28,11 +28,15 @@ CREATE TABLE workspace_members (
         REFERENCES users(id) ON DELETE CASCADE,
 
     role VARCHAR(20) NOT NULL DEFAULT 'member',
-
-    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    status varchar(20) NOT NULL DEFAULT 'invited',
+    joined_at TIMESTAMPTZ,
 
     PRIMARY KEY (workspace_id, user_id),
 
+    CONSTRAINT workspace_members_status_valid
+        CHECK (status IN ('active', 'invited')),
+    CONSTRAINT workspace_members_joined_at_valid
+        CHECK (status <> 'invited' OR joined_at IS NULL),
     CONSTRAINT workspace_members_valid_role
         CHECK (role IN ('owner', 'admin', 'member'))
 );

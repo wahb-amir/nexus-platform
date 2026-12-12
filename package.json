@@ -10,6 +10,7 @@
     "dev": "pnpm --parallel --filter frontend --filter @nexus/backend dev",
     "dev:frontend": "pnpm --filter frontend dev",
     "dev:backend": "pnpm --filter @nexus/backend dev",
+    "run:email_worker": "pnpm --filter @nexus/backend run run:email_worker",
     "build": "pnpm -r build"
   }
 }

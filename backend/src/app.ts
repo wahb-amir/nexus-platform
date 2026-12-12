@@ -1,8 +1,9 @@
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
+import rateLimit from "@fastify/rate-limit";
 import authRouter from "@/routes/auth/index.js";
 import helmet from '@fastify/helmet';
-
+import { env } from "@/config/env.js";
 export function buildApp() {
   const app = Fastify({
     logger:
@@ -19,6 +20,7 @@ export function buildApp() {
               },
             },
           },
+      trustProxy: env.NODE_ENV === "production" ? true : false,
   });
 
   app.setErrorHandler((error, request, reply) => {
@@ -59,6 +61,10 @@ export function buildApp() {
   });
 
   app.register(helmet);
+  app.register(rateLimit, {
+    max: 100,
+    timeWindow: "1 minute",
+  });
 
   app.register(cookie);
   app.register(authRouter, { prefix: "/auth" });

@@ -84,21 +84,21 @@ const users: FastifyPluginAsync = async (fastify) => {
     const accessToken = signJwt({ sub: user.id, sid }, "5m");
 
     reply.setCookie("refresh_token", refreshToken, {
-      httpOnly: env.NODE_ENV === "production",
+      httpOnly: true,
       secure: true,
       sameSite: "strict",
       path: "/",
       expires: expiresAt,
     });
     reply.setCookie("access_token", accessToken, {
-      httpOnly: env.NODE_ENV === "production",
+      httpOnly:true,
       secure: true,
       sameSite: "strict",
       path: "/",
       expires: new Date(Date.now() + 15 * 60 * 1000),
   });
   reply.setCookie("session_id", sid, {
-      httpOnly: env.NODE_ENV === "production",
+      httpOnly: true,
       secure: true,
       sameSite: "strict",
       path: "/",

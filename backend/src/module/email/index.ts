@@ -11,7 +11,10 @@ const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_LEASE_SECONDS = 60;
 
 export function createEmailJobsRepository(pool: Pool) {
-  async function enqueueEmailJob(input: EnqueueEmailInput): Promise<EmailJob> {
+  async function enqueueEmailJob(
+    input: EnqueueEmailInput,
+    client?: PoolClient,
+  ): Promise<EmailJob> {
     const {
       type,
       recipient,
@@ -22,7 +25,7 @@ export function createEmailJobsRepository(pool: Pool) {
       maxAttempts = DEFAULT_MAX_ATTEMPTS,
     } = input;
 
-    const { rows } = await pool.query<EmailJob>(
+    const { rows } = await (client ?? pool).query<EmailJob>(
       `
       WITH tpl AS (
         SELECT id

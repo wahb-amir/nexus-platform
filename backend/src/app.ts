@@ -67,7 +67,7 @@ export function buildApp() {
   });
 
   app.register(cookie);
-  app.register(authRouter, { prefix: "/auth" });
+  app.register(authRouter, { prefix: "/api/auth" });
 
   app.get("/health", async () => ({ status: "ok" }));
 

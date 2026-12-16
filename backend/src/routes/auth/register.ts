@@ -78,7 +78,16 @@ const registerRouter: FastifyPluginAsync = async (fastify) => {
             "Failed to roll back registration transaction",
           );
         }
-        throw error;
+        const databaseError = error as { code?: string; constraint?: string };
+        if (
+          databaseError.code === "23505"
+        ) {
+          return reply
+            .code(409)
+            .send({ error: "An account with this email already exists" });
+        }
+        request.log.error({ err: error }, "Failed to register account");
+        return reply.code(500).send({ error: "Unable to complete registration" });
       } finally {
         client.release();
       }

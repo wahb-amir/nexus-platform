@@ -1,9 +1,11 @@
 import { pool } from "@/db.js";
 import type { FastifyPluginAsync } from "fastify";
 import type { PoolClient } from "pg";
-import { z } from "zod";
+import { uuid, z } from "zod";
 import { createEmailJobsRepository } from "@/module/email/index.js";
-import { randomUUID } from "crypto";
+import { randomUUID, UUID } from "crypto";
+import { env } from "@/config/env.js";
+
 function createWorkspaceSlug(workspaceName: string): string {
   return workspaceName
     .toLowerCase()
@@ -19,6 +21,7 @@ interface CreateWorkSpacePayload {
 interface InviteUserPayload {
   email: string;
   role: string;
+  workspaceId:UUID
 }
 
 const workspaceSchema = z.object({
@@ -28,10 +31,11 @@ const workspaceSchema = z.object({
 const inviteUserSchema = z.object({
   email: z.email(),
   role: z.enum(["admin", "member", "owner"]),
+  workspaceId:uuid()
 });
 const workspaceRouter: FastifyPluginAsync = async (fastify) => {
   fastify.post<{ Body: CreateWorkSpacePayload }>(
-    "/workspace",
+    "/workspace/create",
     async (request, reply) => {
       const parsedBody = workspaceSchema.safeParse(request.body);
       if (!parsedBody.success) {
@@ -43,9 +47,11 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
         return reply.code(401).send({ error: "Unauthorized" });
       }
       const slug = createWorkspaceSlug(workspaceName);
-
+      let client: PoolClient | null = null;
       try {
-        const result = await pool.query(
+        client= await pool.connect()
+        client.query("BEGIN")
+        const result = await client.query(
           `WITH admin_check AS (
                 SELECT 1
                 FROM users
@@ -60,28 +66,34 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
         if (result.rows.length === 0) {
           return reply.code(403).send({ error: "Forbidden" });
         }
+        const addedOwner = await client.query(
+            "INSERT INTO workspace_members("
+        ) 
+
         const workspaceId = result.rows[0].id;
         return reply.code(201).send({ workspaceId });
       } catch (error) {
         request.log.error(error);
         return reply.code(500).send({ error: "Internal server error" });
       }
+      finally{
+        client?.release()
+      }
     },
   );
-  fastify.post<{ Params: { workspaceId: string }; Body: InviteUserPayload }>(
-    "/workspace/:workspaceId/invite",
+  fastify.post<{Body: InviteUserPayload }>(
+    "/workspace/invite",
     async (request, reply) => {
       const emailJobsRepository = createEmailJobsRepository(pool);
-      const workspaceId = request.params.workspaceId;
       const userId = request.user?.id;
       if (!userId) {
         return reply.code(401).send({ error: "Unauthorized" });
       }
       const parsedBody = inviteUserSchema.safeParse(request.body);
       if (!parsedBody.success) {
-        return reply.code(400).send({ error: "Invalid request body" });
+        return reply.code(400).send({ error: "Invalid request body"});
       }
-      const { email, role } = parsedBody.data;
+      const { email, role ,workspaceId} = parsedBody.data;
       let client: PoolClient | null = null;
       try {
         client = await pool.connect();
@@ -119,7 +131,7 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
           `SELECT id, username
              FROM users
              WHERE LOWER(email) = LOWER($1)
-               AND user_status = 'verified'`,
+               AND status = 'verified'`,
           [email],
         );
 
@@ -132,7 +144,28 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
 
         const targetUser = userRes.rows[0];
 
-        // 3. Insert invite if not already a member
+        // 3. Check existing membership before inserting the invitation
+        const existingMembership = await client.query(
+          `SELECT status
+             FROM workspace_members
+             WHERE workspace_id = $1 AND user_id = $2`,
+          [workspaceId, targetUser.id],
+        );
+        
+        if (existingMembership.rows.length > 0) {
+          await client.query("ROLLBACK");
+          const existingStatus = existingMembership.rows[0].status;
+          if (existingStatus === "invited") {
+            return reply.code(409).send({
+              error: "User already has a pending invitation",
+            });
+          }
+          return reply.code(409).send({
+            error: "User is already in the workspace",
+          });
+        }
+
+        // 4. Insert invite
         const inviteRes = await client.query(
           `INSERT INTO workspace_members (workspace_id, user_id, role, status)
              VALUES ($1, $2, $3, 'invited')
@@ -144,7 +177,7 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
         if (inviteRes.rowCount === 0) {
           await client.query("ROLLBACK");
           return reply.code(409).send({
-            error: "User is already a member or has a pending invitation",
+            error: "User already has a pending invitation",
           });
         }
 
@@ -155,11 +188,12 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
             recipient: email,
             templateName: "workspace_invitation",
             payload: {
+              invite_url: `${env.APP_URL}/workspace/invite`,
               user_name: targetUser.username,
+              role,
               workspace_name: workspaceName,
               workspace_description: workspaceDescription,
               owner_name: inviterName ?? "Workspace Owner",
-              inviter_id: userId,
               year: new Date().getFullYear(),
             },
             idempotencyKey: `workspace_invitation-${execution_id}:${workspaceId}:${email.toLowerCase()}`,

@@ -33,6 +33,7 @@ const inviteUserSchema = z.object({
   role: z.enum(["admin", "member", "owner"]),
   workspaceId:uuid()
 });
+
 const workspaceRouter: FastifyPluginAsync = async (fastify) => {
   fastify.post<{ Body: CreateWorkSpacePayload }>(
     "/workspace/create",
@@ -224,6 +225,45 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
       }
     },
   );
+ 
+fastify.get("/workspace/pending-invitations", async (request, reply) => {
+  const userId = request.user?.id;
+
+  if (!userId) {
+    return reply.code(401).send({
+      error: "Unauthorized",
+    });
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT
+         w.id AS workspace_id,
+         w.name AS workspace_name,
+         wm.role AS invited_role
+       FROM workspace_members wm
+       INNER JOIN workspaces w
+         ON w.id = wm.workspace_id
+       WHERE wm.user_id = $1
+         AND wm.status = 'invited'`,
+      [userId],
+    );
+
+    return reply.code(200).send({
+      pendingInvitations: result.rows,
+    });
+
+  } catch (error) {
+    request.log.error(
+    { err: error, userId },
+    "Failed to fetch pending invitations",
+  );
+    return reply.code(500).send({
+      error: "Internal server error",
+    });
+  }
+});
+
 };
 
 export default workspaceRouter;

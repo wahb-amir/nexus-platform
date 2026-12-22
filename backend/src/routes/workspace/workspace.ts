@@ -264,6 +264,104 @@ fastify.get("/workspace/pending-invitations", async (request, reply) => {
   }
 });
 
+  fastify.patch<{
+    Body: { action: "accept" | "reject", workspaceId :string};
+  }>("/workspace/invitations", async (request, reply) => {
+    const userId = request.user?.id;
+
+    const parsedBody = z.object({
+      action: z.enum(["accept", "reject"]),
+      workspaceId: uuid(),
+    }).safeParse(request.body);
+
+    if (!parsedBody.success) {
+      return reply.code(400).send({
+        error: "Invalid request body",
+      });
+    }
+
+    const { action, workspaceId } = parsedBody.data;
+
+   let client: PoolClient | null = null;
+
+  try {
+  client = await pool.connect();
+  await client.query("BEGIN");
+
+  const result = await client.query(
+    `SELECT status
+     FROM workspace_members
+     WHERE workspace_id = $1
+       AND user_id = $2
+     FOR UPDATE`,
+    [workspaceId, userId],
+  );
+
+  if (result.rowCount === 0) {
+    await client.query("ROLLBACK");
+
+    return reply.code(404).send({
+      error: "Invitation not found",
+    });
+  }
+
+  const currentStatus = result.rows[0].status;
+
+  if (currentStatus !== "invited") {
+    await client.query("ROLLBACK");
+
+    if (
+      (action === "accept" && currentStatus === "active") ||
+      (action === "reject" && currentStatus === "rejected")
+    ) {
+      return reply.code(200).send({
+        message: `Invitation already ${action === "accept" ? "accepted" : "rejected"}`,
+        workspaceId,
+      });
+    }
+
+    return reply.code(409).send({
+      error: "Invitation has already been processed",
+    });
+  }
+
+  const updated = await client.query(
+    `UPDATE workspace_members
+     SET status = $3,
+         responded_at = NOW()
+     WHERE workspace_id = $1
+       AND user_id = $2
+     RETURNING workspace_id`,
+    [
+      workspaceId,
+      userId,
+      action === "accept" ? "active" : "rejected",
+    ],
+  );
+
+  await client.query("COMMIT");
+
+  return reply.code(200).send({
+    message: action === "accept"
+      ? "Invitation accepted"
+      : "Invitation rejected",
+    workspaceId: updated.rows[0].workspace_id,
+  });
+} catch (error) {
+  await client?.query("ROLLBACK").catch(() => {});
+
+  request.log.error(
+    { err: error, userId, workspaceId },
+    "Failed to respond to workspace invitation",
+  );
+
+  return reply.code(500).send({
+    error: "Internal server error",
+  });
+} finally {
+  client?.release();
+}
+  });
 };
 
 export default workspaceRouter;

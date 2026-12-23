@@ -6,17 +6,21 @@ import { generateOTP, hashToken } from "@/utils/token.js";
 import { randomUUID } from "node:crypto";
 import { createEmailJobsRepository } from "@/module/email/index.js";
 import { env } from "@/config/env.js";
+import { PoolClient } from "pg";
+
 const RegisterRequestBodySchema = z.object({
   username: z.string().trim().min(3).max(32),
-  email: z.string().trim().pipe(z.email()),
+  email: z.email(),
   password: z.string().min(8).max(32),
 });
 
-interface RegisterRequestBody {
-  username: string;
-  email: string;
-  password: string;
-}
+type InsertUserRow = {
+  id: string;
+  status: string;
+  inserted: boolean;
+};
+
+type RegisterRequestBody = z.infer<typeof RegisterRequestBodySchema>;
 
 const registerRouter: FastifyPluginAsync = async (fastify) => {
   const emailJobsRepository = createEmailJobsRepository(pool);
@@ -28,17 +32,62 @@ const registerRouter: FastifyPluginAsync = async (fastify) => {
         return reply.code(400).send({ error: "Invalid request body" });
       }
 
-      const { username, email, password } = parsedBody.data;
-      const passwordHash = await hashPassword(password);
-
-      const client = await pool.connect();
+      let client: PoolClient | null = null;
       try {
+        const { username, email, password } = parsedBody.data;
+        const passwordHash = await hashPassword(password);
+
+        client = await pool.connect();
         await client.query("BEGIN");
 
-        const userResult = await client.query<{ id: string }>(
-          "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING id",
+        const userResult = await client.query<InsertUserRow>(
+          `WITH inserted_user AS (
+          INSERT INTO users (username, email, password_hash)
+          VALUES ($1, $2, $3)
+          ON CONFLICT (email) DO NOTHING
+          RETURNING id, status
+        )
+        SELECT id, status, TRUE AS inserted
+        FROM inserted_user
+        UNION ALL
+        SELECT id, status, FALSE AS inserted
+        FROM users
+        WHERE email = $2
+          AND NOT EXISTS (SELECT 1 FROM inserted_user)`,
           [username, email.toLowerCase(), passwordHash],
         );
+
+        const row = userResult.rows[0];
+
+        if (!row) {
+          await client.query("ROLLBACK");
+          request.log.error(
+            { email: email.toLowerCase() },
+            "INSERT conflict fallback SELECT returned 0 rows",
+          );
+          return reply.status(500).send({
+            error: "USER_CONFLICT_LOOKUP_FAILED",
+            message:
+              "Unable to verify existing account status. Please try again.",
+          });
+        }
+
+        if (!row.inserted) {
+          if (row.status === "verified") {
+            await client.query("ROLLBACK");
+            return reply.status(409).send({
+              error: "USER_ALREADY_EXISTS",
+              message: "An account with this email already exists.",
+            });
+          } else if (row.status === "unverified") {
+            await client.query("ROLLBACK");
+            return reply.status(409).send({
+              error: "USER_UNVERIFIED_EXISTS",
+              message: "An unverified account with this email already exists",
+            });
+          }
+        }
+
         const otp = generateOTP();
         const hashedOtp = hashToken(otp);
         const challengeId = randomUUID();
@@ -53,7 +102,7 @@ const registerRouter: FastifyPluginAsync = async (fastify) => {
         await emailJobsRepository.enqueueEmailJob(
           {
             type: "account_activation",
-            recipient: email,
+            recipient: email.toLowerCase(),
             templateName: "account_activation",
             payload: {
               user_name: username,
@@ -71,25 +120,19 @@ const registerRouter: FastifyPluginAsync = async (fastify) => {
         await client.query("COMMIT");
       } catch (error) {
         try {
-          await client.query("ROLLBACK");
+          await client?.query("ROLLBACK");
         } catch (rollbackError) {
           request.log.error(
             { err: rollbackError },
             "Failed to roll back registration transaction",
           );
         }
-        const databaseError = error as { code?: string; constraint?: string };
-        if (
-          databaseError.code === "23505"
-        ) {
-          return reply
-            .code(409)
-            .send({ error: "An account with this email already exists" });
-        }
         request.log.error({ err: error }, "Failed to register account");
-        return reply.code(500).send({ error: "Unable to complete registration" });
+        return reply
+          .code(500)
+          .send({ error: "Unable to complete registration" });
       } finally {
-        client.release();
+        client?.release();
       }
 
       return reply.code(201).send({ message: "Registration successful" });

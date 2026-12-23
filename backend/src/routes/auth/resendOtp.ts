@@ -1,0 +1,124 @@
+import { FastifyPluginAsync } from "fastify";
+import { pool } from "@/db.js";
+import { generateOTP, hashToken } from "@/utils/token.js";
+import { createEmailJobsRepository } from "@/module/email/index.js";
+import { randomUUID } from "crypto";
+import { PoolClient } from "pg";
+import { env } from "process";
+
+const emailJobsRepository = createEmailJobsRepository(pool);
+
+type UserStatus = "unverified" | "verified" | "banned";
+
+const resendOtp: FastifyPluginAsync = async (fastify) => {
+  fastify.post<{}>("/resend-otp", async (request, reply) => {
+    let client: PoolClient | null = null;
+    const userId = request.user?.id;
+    try {
+      client = await pool.connect();
+      await client.query("BEGIN");
+      const userResult = await client.query<{
+        email: string;
+        username: string;
+        status: UserStatus;
+      }>(
+        "SELECT email,username,status FROM users where id=$1 FOR UPDATE SKIP LOCKED",
+        [userId],
+      );
+      if (userResult.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({
+          success: false,
+          message: "A request is already being processed.",
+          code: "REQUEST_IN_PROGRESS",
+        });
+      }
+
+      if (userResult.rows[0].status !== "unverified") {
+        await client.query("ROLLBACK");
+
+        return reply.code(409).send({
+          success: false,
+          message: "User is already verified.",
+          code: "USER_ALREADY_VERIFIED",
+        });
+      }
+      const isActiveOtp = await client.query<{ exist: boolean }>(
+        `SELECT EXISTS (
+    SELECT 1
+    FROM email_verification_otps
+    WHERE user_id = $1
+      AND expires_at > NOW() + INTERVAL '3 minutes'
+) AS exist`,
+        [userId],
+      );
+      if (isActiveOtp.rows[0].exist) {
+        await client.query("ROLLBACK");
+        return reply.code(200).send({
+            success: true,
+          message: "An active OTP already exists.",
+          code: "ACTIVE_OTP_EXISTS",
+        });
+      }
+
+      await client.query(
+        "DELETE FROM email_verification_otps WHERE user_id = $1",
+        [userId],
+      );
+
+      const otp = generateOTP();
+      const hashedOtp = hashToken(otp);
+      const challengeId = randomUUID();
+      const expiresMinutes = 10;
+      const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
+
+      await client.query(
+        "INSERT INTO email_verification_otps (user_id, otp_hash, challenge_id, expires_at) VALUES ($1, $2, $3, $4)",
+        [userId, hashedOtp, challengeId, expiresAt],
+      );
+
+      await emailJobsRepository.enqueueEmailJob(
+        {
+          type: "account_activation",
+          recipient: userResult.rows[0].email,
+          templateName: "account_activation",
+          payload: {
+            user_name: userResult.rows[0].username,
+            otp,
+            challenge_id: challengeId,
+            verification_url: `${env.APP_URL}/activate?challengeId=${challengeId}`,
+            expires_in: `${expiresMinutes} minutes`,
+            year: new Date().getFullYear(),
+          },
+          idempotencyKey: `account_activation:${challengeId}`,
+        },
+        client,
+      );
+
+      await client.query("COMMIT");
+      return reply.code(202).send({
+        success: true,
+        message: "OTP resend request accepted. The verification email is being processed.",
+        code: "OTP_RESEND_ACCEPTED",
+      });
+    } catch (error) {
+      if (client) {
+        try {
+          await client.query("ROLLBACK");
+        } catch (rollbackError) {
+          request.log.error(rollbackError, "Transaction rollback failed");
+        }
+      }
+
+      request.log.error(error, "Resend OTP failed");
+
+      return reply.code(500).send({
+        error: "Internal server error",
+      });
+    } finally {
+      client?.release();
+    }
+  });
+};
+
+export default resendOtp;

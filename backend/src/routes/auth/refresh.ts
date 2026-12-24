@@ -1,7 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { pool } from "@/db.js";
-import { env } from "@/config/env.js";
 import {
   generateOpaqueRefreshToken,
   hashToken,

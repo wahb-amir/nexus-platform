@@ -4,16 +4,17 @@ import { generateOTP, hashToken } from "@/utils/token.js";
 import { createEmailJobsRepository } from "@/module/email/index.js";
 import { randomUUID } from "crypto";
 import { PoolClient } from "pg";
-import { env } from "process";
+import { env } from "@/config/env.js";
 
 const emailJobsRepository = createEmailJobsRepository(pool);
 
 type UserStatus = "unverified" | "verified" | "banned";
 
 const resendOtp: FastifyPluginAsync = async (fastify) => {
-  fastify.post<{}>("/resend-otp", async (request, reply) => {
+  fastify.post("/resend-otp", async (request, reply) => {
     let client: PoolClient | null = null;
     const userId = request.user?.id;
+    if (!userId) return reply.code(401).send({ error: "Unauthorized" });
     try {
       client = await pool.connect();
       await client.query("BEGIN");
@@ -70,11 +71,10 @@ const resendOtp: FastifyPluginAsync = async (fastify) => {
       const hashedOtp = hashToken(otp);
       const challengeId = randomUUID();
       const expiresMinutes = 10;
-      const expiresAt = new Date(Date.now() + expiresMinutes * 60 * 1000);
 
       await client.query(
-        "INSERT INTO email_verification_otps (user_id, otp_hash, challenge_id, expires_at) VALUES ($1, $2, $3, $4)",
-        [userId, hashedOtp, challengeId, expiresAt],
+        "INSERT INTO email_verification_otps (user_id, otp_hash, challenge_id, expires_at) VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 minute'))",
+        [userId, hashedOtp, challengeId, expiresMinutes],
       );
 
       await emailJobsRepository.enqueueEmailJob(

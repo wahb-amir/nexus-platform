@@ -5,26 +5,34 @@ import { createEmailJobsRepository } from "@/module/email/index.js";
 import { randomUUID } from "crypto";
 import { PoolClient } from "pg";
 import { env } from "@/config/env.js";
-
+import { z } from "zod";
 const emailJobsRepository = createEmailJobsRepository(pool);
 
 type UserStatus = "unverified" | "verified" | "banned";
 
+const resendOtpSchema = z.object({
+  email: z.email(),
+});
+type ResendOtpBody = z.infer<typeof resendOtpSchema>;
+
 const resendOtp: FastifyPluginAsync = async (fastify) => {
-  fastify.post("/resend-otp", async (request, reply) => {
+  fastify.post<{ Body: ResendOtpBody }>("/resend-otp", async (request, reply) => {
     let client: PoolClient | null = null;
-    const userId = request.user?.id;
-    if (!userId) return reply.code(401).send({ error: "Unauthorized" });
     try {
+      const email = resendOtpSchema.parse(request.body);
+
+      if (!email) return reply.code(400).send({ error: "Invalid payload" });
+
       client = await pool.connect();
       await client.query("BEGIN");
       const userResult = await client.query<{
+        id:string,
         email: string;
         username: string;
         status: UserStatus;
       }>(
-        "SELECT email,username,status FROM users where id=$1 FOR UPDATE SKIP LOCKED",
-        [userId],
+        "SELECT id,email,username,status FROM users where email=$1 FOR UPDATE SKIP LOCKED",
+        [email],
       );
       if (userResult.rowCount === 0) {
         await client.query("ROLLBACK");
@@ -51,7 +59,7 @@ const resendOtp: FastifyPluginAsync = async (fastify) => {
     WHERE user_id = $1
       AND expires_at > NOW() + INTERVAL '3 minutes'
 ) AS exist`,
-        [userId],
+        [userResult.rows[0].id],
       );
       if (isActiveOtp.rows[0].exist) {
         await client.query("ROLLBACK");
@@ -64,7 +72,7 @@ const resendOtp: FastifyPluginAsync = async (fastify) => {
 
       await client.query(
         "DELETE FROM email_verification_otps WHERE user_id = $1",
-        [userId],
+        [userResult.rows[0].id],
       );
 
       const otp = generateOTP();
@@ -74,7 +82,7 @@ const resendOtp: FastifyPluginAsync = async (fastify) => {
 
       await client.query(
         "INSERT INTO email_verification_otps (user_id, otp_hash, challenge_id, expires_at) VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 minute'))",
-        [userId, hashedOtp, challengeId, expiresMinutes],
+        [userResult.rows[0].id, hashedOtp, challengeId, expiresMinutes],
       );
 
       await emailJobsRepository.enqueueEmailJob(

@@ -54,13 +54,19 @@ const users: FastifyPluginAsync = async (fastify) => {
       email.toLowerCase().trim(),
     ]);
 
-    const user = userRes.rows[0];
-    const passwordMatch = user && (await verifyPassword(user.password_hash, password));
-    if (!user || !passwordMatch) {
+    if (!userRes.rows.length) {
       return reply.code(401).send({ error: "Invalid credentials" });
     }
+    const user = userRes.rows[0];
     if (user.status !=="verified") {
-      return reply.code(403).send({ error: "User account is not verified" });
+      return reply.code(403).send({
+              error: "USER_UNVERIFIED_EXISTS",
+              message: "Verify your email before logging in.",
+            });
+    }
+    const passwordMatch = await verifyPassword(user.password_hash, password);
+    if (!passwordMatch) {
+      return reply.code(401).send({ error: "Invalid credentials" });
     }
 
     const refreshToken = generateOpaqueRefreshToken();

@@ -73,19 +73,11 @@ const registerRouter: FastifyPluginAsync = async (fastify) => {
         }
 
         if (!row.inserted) {
-          if (row.status === "verified") {
-            await client.query("ROLLBACK");
-            return reply.status(409).send({
-              error: "USER_ALREADY_EXISTS",
-              message: "An account with this email already exists.",
-            });
-          } else if (row.status === "unverified") {
-            await client.query("ROLLBACK");
-            return reply.status(409).send({
-              error: "USER_UNVERIFIED_EXISTS",
-              message: "An unverified account with this email already exists",
-            });
-          }
+          await client.query("ROLLBACK");
+          return reply.status(409).send({
+            error: "USER_ALREADY_EXISTS",
+            message: "An account with this email already exists.",
+          });
         }
 
         const otp = generateOTP();

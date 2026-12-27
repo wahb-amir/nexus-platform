@@ -284,6 +284,9 @@ importers:
 
   tests:
     dependencies:
+      argon2:
+        specifier: ^0.45.2
+        version: 0.45.2
       jsonwebtoken:
         specifier: ^9.0.3
         version: 9.0.3

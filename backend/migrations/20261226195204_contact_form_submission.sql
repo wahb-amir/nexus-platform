@@ -1,10 +1,14 @@
--- Add migration script here
 CREATE TABLE contact_form_submission (
-    id uuid PRIMARY KEY,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     product_id UUID NOT NULL REFERENCES workspace_products(id) ON DELETE CASCADE,
-    form_key VARCHAR(255) NOT NULL,
+    form_version_id UUID REFERENCES contact_form_version(id) ON DELETE NO ACTION,
     contents JSONB NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_contact_form_submission_contents_object
+        CHECK (jsonb_typeof(contents) = 'object')
 );
-CREATE UNIQUE INDEX idx_contact_form_product_key ON contact_form_submission (product_id, form_key);
+
+CREATE INDEX idx_contact_submission_product_created
+    ON contact_form_submission (product_id, created_at DESC);

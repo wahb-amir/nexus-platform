@@ -1,6 +1,19 @@
 import "dotenv/config";
+import { config as loadEnv } from "dotenv";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import {
+  createPrivateKey,
+  createPublicKey,
+  sign,
+  verify,
+  type KeyObject,
+} from "node:crypto";
+
+loadEnv({
+  path: fileURLToPath(new URL("../../.env", import.meta.url)),
+});
 
 const envSchema = z.object({
   NODE_ENV: z
@@ -14,6 +27,7 @@ const envSchema = z.object({
   EMAIL_FROM: z.string(),
   RESEND_API_KEY: z.string().min(1),
   APP_URL: z.url(),
+  OTP_ENCRYPTION_KEY_ID: z.string().trim().min(1),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -29,7 +43,11 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-function readJwtKey(filename: "private.pem" | "public.pem"): string {
+
+type JwtKeyFilename = "private.pem" | "public.pem";
+type OtpKeyFilename = "otp-worker-private.pem" | "otp-api-public.pem";
+
+function readKeyFile(filename: string): string {
   try {
     const key = readFileSync(
       new URL(`../../keys/${filename}`, import.meta.url),
@@ -47,13 +65,99 @@ function readJwtKey(filename: "private.pem" | "public.pem"): string {
   }
 }
 
+function assertKeyPairMatches(
+  privateKey: KeyObject,
+  publicKey: KeyObject,
+  options: {
+    expectedType: "ec" | "rsa";
+    algorithm?: Parameters<typeof sign>[0];
+    minModulusLength?: number;
+  },
+): void {
+  if (
+    privateKey.asymmetricKeyType !== options.expectedType ||
+    publicKey.asymmetricKeyType !== options.expectedType
+  ) {
+    throw new Error(
+      `Key pair type mismatch: expected ${options.expectedType}, got private=${privateKey.asymmetricKeyType} and public=${publicKey.asymmetricKeyType}.`,
+    );
+  }
+
+  if (options.minModulusLength) {
+    const privBits = privateKey.asymmetricKeyDetails?.modulusLength;
+    const pubBits = publicKey.asymmetricKeyDetails?.modulusLength;
+    if (
+      (privBits !== undefined && privBits < options.minModulusLength) ||
+      (pubBits !== undefined && pubBits < options.minModulusLength)
+    ) {
+      throw new Error(
+        `RSA key modulus too small: expected at least ${options.minModulusLength} bits.`,
+      );
+    }
+  }
+
+  const probe = Buffer.from("key-pair-check");
+  const signature = sign(options.algorithm ?? null, probe, privateKey);
+  const isValid = verify(options.algorithm ?? null, probe, publicKey, signature);
+
+  if (!isValid) {
+    throw new Error("Private and public keys do not form a matching pair.");
+  }
+}
+
+export function readJwtKey(filename: JwtKeyFilename): string {
+  return readKeyFile(filename);
+}
+
+export function readOTPEncryptionKey(filename: OtpKeyFilename): string {
+  return readKeyFile(filename);
+}
+
+export function loadVerifiedJwtKeys(): { privateKey: string; publicKey: string } {
+  const privatePem = readJwtKey("private.pem");
+  const publicPem = readJwtKey("public.pem");
+
+  const privateKey = createPrivateKey(privatePem);
+  const publicKey = createPublicKey(publicPem);
+
+  assertKeyPairMatches(privateKey, publicKey, {
+    expectedType: "ec",
+    algorithm: "sha256",
+  });
+
+  return { privateKey: privatePem, publicKey: publicPem };
+}
+
+export function loadVerifiedOTPEncryptionKeys(): {
+  privateKey: string;
+  publicKey: string;
+} {
+  const privatePem = readOTPEncryptionKey("otp-worker-private.pem");
+  const publicPem = readOTPEncryptionKey("otp-api-public.pem");
+
+  const privateKey = createPrivateKey(privatePem);
+  const publicKey = createPublicKey(publicPem);
+
+  assertKeyPairMatches(privateKey, publicKey, {
+    expectedType: "rsa",
+    algorithm: "sha256",
+    minModulusLength: 3072,
+  });
+
+  return { privateKey: privatePem, publicKey: publicPem };
+}
 export const env = {
   ...parsed.data,
   JWT_SECRET: readJwtKey("private.pem"),
   JWT_PUBLIC_KEY: readJwtKey("public.pem"),
+  OTP_ENCRYPTION_PRIVATE_KEY: readOTPEncryptionKey("otp-worker-private.pem"),
+  OTP_ENCRYPTION_PUBLIC_KEY: readOTPEncryptionKey("otp-api-public.pem"),
 };
 
 export type Env = z.infer<typeof envSchema> & {
   JWT_SECRET: string;
   JWT_PUBLIC_KEY: string;
+  OTP_ENCRYPTION_PRIVATE_KEY: string;
+  OTP_ENCRYPTION_PUBLIC_KEY: string;
+  OTP_ENCRYPTION_KEY_ID: string;
 };

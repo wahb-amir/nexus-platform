@@ -10,7 +10,11 @@
     "test:e2e": "vitest run e2e"
   },
   "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24",
     "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "jsonwebtoken": "^9.0.3"
   }
 }

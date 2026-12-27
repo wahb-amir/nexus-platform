@@ -57,10 +57,16 @@ const users: FastifyPluginAsync = async (fastify) => {
       return reply.code(401).send({ error: "Invalid credentials" });
     }
     const user = userRes.rows[0];
+    if (user.status === "banned") {
+      return reply.code(403).send({
+        error: "USER_BANNED",
+        message: "This account has been banned",
+      });
+    }
     if (user.status !== "verified") {
       return reply.code(403).send({
         error: "USER_UNVERIFIED_EXISTS",
-        message: "Verify your email before logging in.",
+        message: "Verify your email before logging in",
       });
     }
     const passwordMatch = await verifyPassword(user.password_hash, password);

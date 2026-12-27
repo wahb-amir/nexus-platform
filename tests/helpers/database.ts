@@ -7,26 +7,26 @@ type StartedPostgreSqlContainer = Awaited<
   ReturnType<PostgreSqlContainer["start"]>
 >;
 
-export const TEST_ACCOUNTS = [
-  {
+export const TEST_ACCOUNTS = {
+  verified: {
     username: "verified_test",
     email: "verified@example.test",
     password: "TestPassword123!",
     status: "verified",
   },
-  {
+  unverified: {
     username: "unverified_test",
     email: "unverified@example.test",
     password: "TestPassword123!",
     status: "unverified",
   },
-  {
+  banned: {
     username: "banned_test",
     email: "banned@example.test",
     password: "TestPassword123!",
     status: "banned",
   },
-] as const;
+} as const;
 
 let container: StartedPostgreSqlContainer | undefined;
 let pool: Pool | undefined;
@@ -67,6 +67,9 @@ export async function stopTestDatabase(): Promise<void> {
 }
 
 export function getTestPool(): Pool | undefined {
+   if(!pool) {
+    throw new Error("Test database is not initialized.");
+   }
   return pool;
 }
 
@@ -86,12 +89,11 @@ async function runMigrations(pool: Pool): Promise<void> {
     );
   }
 
-  console.log(`Applied ${migrations.length} database migration(s).`);
 }
 
 async function seedTestAccounts(pool: Pool): Promise<void> {
   await withProgress("Seeding 3 test accounts", async () => {
-    for (const account of TEST_ACCOUNTS) {
+    for (const account of Object.values(TEST_ACCOUNTS)) {
       await pool.query(
         `INSERT INTO users (username, email, password_hash, status)
          VALUES ($1, $2, $3, $4)`,
@@ -108,10 +110,7 @@ async function seedTestAccounts(pool: Pool): Promise<void> {
 
 async function withProgress<T>(label: string, work: () => Promise<T>): Promise<T> {
   if (!process.stderr.isTTY) {
-    console.log(`${label}...`);
-    const result = await work();
-    console.log(`${label} done.`);
-    return result;
+    return work();
   }
 
   const frames = ["|", "/", "-", "\\"];

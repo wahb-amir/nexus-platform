@@ -1,0 +1,16 @@
+{
+  "name": "@nexus/tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:unit": "vitest run unit",
+    "test:integration": "vitest run integration",
+    "test:e2e": "vitest run e2e"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "vitest": "^3.2.4"
+  }
+}

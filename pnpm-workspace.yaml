@@ -1,6 +1,7 @@
 packages:
   - frontend
   - backend
+  - tests
 
 allowBuilds:
   argon2: true

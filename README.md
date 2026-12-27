@@ -34,6 +34,19 @@ pnpm dev:backend
 
 Build all workspace packages with `pnpm build`. The backend supports `PORT`, `HOST`, and an optional `DATABASE_URL` environment variable.
 
+## Tests
+
+Tests live in the root `tests` workspace package, keeping test tooling separate from the frontend and backend dependencies. After installing workspace dependencies with `pnpm install`, run tests from the repository root:
+
+```bash
+pnpm test                 # Run all test categories
+pnpm test:unit            # Unit tests
+pnpm test:integration     # Fastify app integration tests
+pnpm test:e2e             # HTTP-level endpoint tests
+```
+
+Place test files under `tests/unit`, `tests/integration`, or `tests/e2e`. Vitest config and shared setup are in `tests/`; environment settings are mocked there, and `@/` resolves to `backend/src`. HTTP checks use Fastify's built-in `app.inject()`, so they don't need to start a separate server.
+
 ## PostgreSQL
 
 Set `DATABASE_URL` in `backend/.env` to your PostgreSQL connection string:

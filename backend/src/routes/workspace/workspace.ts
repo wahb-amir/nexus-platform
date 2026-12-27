@@ -21,7 +21,7 @@ interface CreateWorkSpacePayload {
 interface InviteUserPayload {
   email: string;
   role: string;
-  workspaceId:UUID
+  workspaceId: UUID;
 }
 
 const workspaceSchema = z.object({
@@ -31,7 +31,7 @@ const workspaceSchema = z.object({
 const inviteUserSchema = z.object({
   email: z.email(),
   role: z.enum(["admin", "member", "owner"]),
-  workspaceId:uuid()
+  workspaceId: uuid(),
 });
 
 const workspaceRouter: FastifyPluginAsync = async (fastify) => {
@@ -50,8 +50,8 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
       const slug = createWorkspaceSlug(workspaceName);
       let client: PoolClient | null = null;
       try {
-        client= await pool.connect()
-        client.query("BEGIN")
+        client = await pool.connect();
+        client.query("BEGIN");
         const result = await client.query(
           `WITH admin_check AS (
                 SELECT 1
@@ -67,22 +67,19 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
         if (result.rows.length === 0) {
           return reply.code(403).send({ error: "Forbidden" });
         }
-        const addedOwner = await client.query(
-            "INSERT INTO workspace_members("
-        ) 
+        const addedOwner = await client.query("INSERT INTO workspace_members(");
 
         const workspaceId = result.rows[0].id;
         return reply.code(201).send({ workspaceId });
       } catch (error) {
         request.log.error(error);
         return reply.code(500).send({ error: "Internal server error" });
-      }
-      finally{
-        client?.release()
+      } finally {
+        client?.release();
       }
     },
   );
-  fastify.post<{Body: InviteUserPayload }>(
+  fastify.post<{ Body: InviteUserPayload }>(
     "/workspace/invite",
     async (request, reply) => {
       const emailJobsRepository = createEmailJobsRepository(pool);
@@ -92,9 +89,9 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
       }
       const parsedBody = inviteUserSchema.safeParse(request.body);
       if (!parsedBody.success) {
-        return reply.code(400).send({ error: "Invalid request body"});
+        return reply.code(400).send({ error: "Invalid request body" });
       }
-      const { email, role ,workspaceId} = parsedBody.data;
+      const { email, role, workspaceId } = parsedBody.data;
       let client: PoolClient | null = null;
       try {
         client = await pool.connect();
@@ -152,7 +149,7 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
              WHERE workspace_id = $1 AND user_id = $2`,
           [workspaceId, targetUser.id],
         );
-        
+
         if (existingMembership.rows.length > 0) {
           await client.query("ROLLBACK");
           const existingStatus = existingMembership.rows[0].status;
@@ -182,7 +179,7 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
           });
         }
 
-        const execution_id=randomUUID()
+        const execution_id = randomUUID();
         await emailJobsRepository.enqueueEmailJob(
           {
             type: "workspace_invitation",
@@ -225,19 +222,19 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
       }
     },
   );
- 
-fastify.get("/workspace/pending-invitations", async (request, reply) => {
-  const userId = request.user?.id;
 
-  if (!userId) {
-    return reply.code(401).send({
-      error: "Unauthorized",
-    });
-  }
+  fastify.get("/workspace/pending-invitations", async (request, reply) => {
+    const userId = request.user?.id;
 
-  try {
-    const result = await pool.query(
-      `SELECT
+    if (!userId) {
+      return reply.code(401).send({
+        error: "Unauthorized",
+      });
+    }
+
+    try {
+      const result = await pool.query(
+        `SELECT
          w.id AS workspace_id,
          w.name AS workspace_name,
          wm.role AS invited_role
@@ -246,33 +243,34 @@ fastify.get("/workspace/pending-invitations", async (request, reply) => {
          ON w.id = wm.workspace_id
        WHERE wm.user_id = $1
          AND wm.status = 'invited'`,
-      [userId],
-    );
+        [userId],
+      );
 
-    return reply.code(200).send({
-      pendingInvitations: result.rows,
-    });
-
-  } catch (error) {
-    request.log.error(
-    { err: error, userId },
-    "Failed to fetch pending invitations",
-  );
-    return reply.code(500).send({
-      error: "Internal server error",
-    });
-  }
-});
+      return reply.code(200).send({
+        pendingInvitations: result.rows,
+      });
+    } catch (error) {
+      request.log.error(
+        { err: error, userId },
+        "Failed to fetch pending invitations",
+      );
+      return reply.code(500).send({
+        error: "Internal server error",
+      });
+    }
+  });
 
   fastify.patch<{
-    Body: { action: "accept" | "reject", workspaceId :string};
+    Body: { action: "accept" | "reject"; workspaceId: string };
   }>("/workspace/invitations", async (request, reply) => {
     const userId = request.user?.id;
 
-    const parsedBody = z.object({
-      action: z.enum(["accept", "reject"]),
-      workspaceId: uuid(),
-    }).safeParse(request.body);
+    const parsedBody = z
+      .object({
+        action: z.enum(["accept", "reject"]),
+        workspaceId: uuid(),
+      })
+      .safeParse(request.body);
 
     if (!parsedBody.success) {
       return reply.code(400).send({
@@ -282,85 +280,80 @@ fastify.get("/workspace/pending-invitations", async (request, reply) => {
 
     const { action, workspaceId } = parsedBody.data;
 
-   let client: PoolClient | null = null;
+    let client: PoolClient | null = null;
 
-  try {
-  client = await pool.connect();
-  await client.query("BEGIN");
+    try {
+      client = await pool.connect();
+      await client.query("BEGIN");
 
-  const result = await client.query(
-    `SELECT status
+      const result = await client.query(
+        `SELECT status
      FROM workspace_members
      WHERE workspace_id = $1
        AND user_id = $2
      FOR UPDATE`,
-    [workspaceId, userId],
-  );
+        [workspaceId, userId],
+      );
 
-  if (result.rowCount === 0) {
-    await client.query("ROLLBACK");
+      if (result.rowCount === 0) {
+        await client.query("ROLLBACK");
 
-    return reply.code(404).send({
-      error: "Invitation not found",
-    });
-  }
+        return reply.code(404).send({
+          error: "Invitation not found",
+        });
+      }
 
-  const currentStatus = result.rows[0].status;
+      const currentStatus = result.rows[0].status;
 
-  if (currentStatus !== "invited") {
-    await client.query("ROLLBACK");
+      if (currentStatus !== "invited") {
+        await client.query("ROLLBACK");
 
-    if (
-      (action === "accept" && currentStatus === "active") ||
-      (action === "reject" && currentStatus === "rejected")
-    ) {
-      return reply.code(200).send({
-        message: `Invitation already ${action === "accept" ? "accepted" : "rejected"}`,
-        workspaceId,
-      });
-    }
+        if (
+          (action === "accept" && currentStatus === "active") ||
+          (action === "reject" && currentStatus === "rejected")
+        ) {
+          return reply.code(200).send({
+            message: `Invitation already ${action === "accept" ? "accepted" : "rejected"}`,
+            workspaceId,
+          });
+        }
 
-    return reply.code(409).send({
-      error: "Invitation has already been processed",
-    });
-  }
+        return reply.code(409).send({
+          error: "Invitation has already been processed",
+        });
+      }
 
-  const updated = await client.query(
-    `UPDATE workspace_members
+      const updated = await client.query(
+        `UPDATE workspace_members
      SET status = $3,
          responded_at = NOW()
      WHERE workspace_id = $1
        AND user_id = $2
      RETURNING workspace_id`,
-    [
-      workspaceId,
-      userId,
-      action === "accept" ? "active" : "rejected",
-    ],
-  );
+        [workspaceId, userId, action === "accept" ? "active" : "rejected"],
+      );
 
-  await client.query("COMMIT");
+      await client.query("COMMIT");
 
-  return reply.code(200).send({
-    message: action === "accept"
-      ? "Invitation accepted"
-      : "Invitation rejected",
-    workspaceId: updated.rows[0].workspace_id,
-  });
-} catch (error) {
-  await client?.query("ROLLBACK").catch(() => {});
+      return reply.code(200).send({
+        message:
+          action === "accept" ? "Invitation accepted" : "Invitation rejected",
+        workspaceId: updated.rows[0].workspace_id,
+      });
+    } catch (error) {
+      await client?.query("ROLLBACK").catch(() => {});
 
-  request.log.error(
-    { err: error, userId, workspaceId },
-    "Failed to respond to workspace invitation",
-  );
+      request.log.error(
+        { err: error, userId, workspaceId },
+        "Failed to respond to workspace invitation",
+      );
 
-  return reply.code(500).send({
-    error: "Internal server error",
-  });
-} finally {
-  client?.release();
-}
+      return reply.code(500).send({
+        error: "Internal server error",
+      });
+    } finally {
+      client?.release();
+    }
   });
 };
 

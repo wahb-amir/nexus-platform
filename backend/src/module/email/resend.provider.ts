@@ -1,4 +1,3 @@
-
 import { Resend } from "resend";
 import { env } from "@/config/env.js";
 import type { EmailErrorCode } from "@/types/email.js";
@@ -13,10 +12,7 @@ interface SendEmailBaseOptions {
 }
 
 export type SendEmailOptions = SendEmailBaseOptions &
-  (
-    | { html: string; text?: string }
-    | { html?: string; text: string }
-  );
+  ({ html: string; text?: string } | { html?: string; text: string });
 
 export class EmailDeliveryError extends Error {
   constructor(
@@ -40,7 +36,8 @@ export async function sendEmail({
     throw new Error("Missing required email fields");
   }
 
-  let content: { html: string; text?: string } | { html?: string; text: string };
+  let content:
+    { html: string; text?: string } | { html?: string; text: string };
   if (html !== undefined && text !== undefined) {
     content = { html, text };
   } else if (html !== undefined) {

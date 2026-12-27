@@ -1,8 +1,4 @@
-export type EmailJobStatus =
-  | "pending"
-  | "processing"
-  | "sent"
-  | "failed";
+export type EmailJobStatus = "pending" | "processing" | "sent" | "failed";
 
 export type EmailErrorCode =
   | "TEMPLATE_NOT_FOUND"

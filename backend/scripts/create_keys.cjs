@@ -1,7 +1,4 @@
-
-const {
-  generateKeyPairSync,
-} = require("node:crypto");
+const { generateKeyPairSync } = require("node:crypto");
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -13,11 +10,7 @@ const publicKeyPath = path.join(keysDir, "public.pem");
 
 const force = process.argv.includes("--force");
 
-
-if (
-  !force &&
-  (fs.existsSync(privateKeyPath) || fs.existsSync(publicKeyPath))
-) {
+if (!force && (fs.existsSync(privateKeyPath) || fs.existsSync(publicKeyPath))) {
   console.error("Keys already exist. Use --force to regenerate them.");
   process.exit(1);
 }

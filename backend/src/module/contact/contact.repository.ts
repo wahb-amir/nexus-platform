@@ -14,7 +14,7 @@ export type LoadFormVersionResult =
   | null;
 
 export async function loadFormVersion(
-  formVersionId: string
+  formVersionId: string,
 ): Promise<LoadFormVersionResult> {
   const result = await pool.query(
     `
@@ -30,7 +30,7 @@ export async function loadFormVersion(
       ON cf.id = cfv.form_id
     WHERE cfv.id = $1;
     `,
-    [formVersionId]
+    [formVersionId],
   );
 
   if (result.rowCount === 0) {

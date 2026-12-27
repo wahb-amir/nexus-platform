@@ -80,20 +80,20 @@ export function createEmailJobsRepository(pool: Pool) {
 
     return rows[0];
   }
-  
+
   async function claimNextEmailJob(
-  workerId: string,
-  leaseSeconds = DEFAULT_LEASE_SECONDS,
-): Promise<ClaimedEmailJob | null> {
-  const client: PoolClient = await pool.connect();
+    workerId: string,
+    leaseSeconds = DEFAULT_LEASE_SECONDS,
+  ): Promise<ClaimedEmailJob | null> {
+    const client: PoolClient = await pool.connect();
 
-  try {
-    await client.query("BEGIN");
+    try {
+      await client.query("BEGIN");
 
-    // Permanently fail jobs that exhausted their attempts
-    // while their previous worker was processing them.
-    await client.query(
-      `
+      // Permanently fail jobs that exhausted their attempts
+      // while their previous worker was processing them.
+      await client.query(
+        `
       UPDATE email_jobs
       SET
         status = 'failed'::email_job_status,
@@ -113,11 +113,11 @@ export function createEmailJobsRepository(pool: Pool) {
           )
         );
       `,
-    );
+      );
 
-    // Atomically claim one available job.
-    const { rows } = await client.query<ClaimedEmailJob>(
-      `
+      // Atomically claim one available job.
+      const { rows } = await client.query<ClaimedEmailJob>(
+        `
       WITH candidate AS (
         SELECT id
         FROM email_jobs
@@ -158,19 +158,19 @@ export function createEmailJobsRepository(pool: Pool) {
       JOIN email_templates t
         ON t.id = c.template_id;
       `,
-      [workerId, leaseSeconds],
-    );
+        [workerId, leaseSeconds],
+      );
 
-    await client.query("COMMIT");
+      await client.query("COMMIT");
 
-    return rows[0] ?? null;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
+      return rows[0] ?? null;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
-}
 
   async function markEmailJobSent(
     jobId: string,
@@ -202,14 +202,14 @@ export function createEmailJobsRepository(pool: Pool) {
   }
 
   async function retryEmailJob(
-  jobId: string,
-  workerId: string,
-  errorCode: EmailErrorCode,
-  errorMessage: string,
-  delaySeconds: number,
-): Promise<EmailJobResult | null> {
-  const { rows } = await pool.query<EmailJobResult>(
-    `
+    jobId: string,
+    workerId: string,
+    errorCode: EmailErrorCode,
+    errorMessage: string,
+    delaySeconds: number,
+  ): Promise<EmailJobResult | null> {
+    const { rows } = await pool.query<EmailJobResult>(
+      `
     UPDATE email_jobs
     SET
       status = (CASE
@@ -251,11 +251,11 @@ export function createEmailJobsRepository(pool: Pool) {
 
     RETURNING id, status, error_code;
     `,
-    [jobId, workerId, errorCode, errorMessage, delaySeconds],
-  );
+      [jobId, workerId, errorCode, errorMessage, delaySeconds],
+    );
 
-  return rows[0] ?? null;
-}
+    return rows[0] ?? null;
+  }
   async function failEmailJob(
     jobId: string,
     workerId: string,

@@ -1,14 +1,17 @@
-import { LRUCache } from 'lru-cache';
+import { LRUCache } from "lru-cache";
 import {
   CompiledValidator,
   compileValidationSchema,
-} from '@/module/contact/validation/compile-schema.js';
+} from "@/module/contact/validation/compile-schema.js";
 import {
   loadFormVersion,
   LoadFormVersionResult,
-} from '@/module/contact/contact.repository.js';
+} from "@/module/contact/contact.repository.js";
 
-export type EnabledFormVersion = Extract<LoadFormVersionResult, { enabled: true }>;
+export type EnabledFormVersion = Extract<
+  LoadFormVersionResult,
+  { enabled: true }
+>;
 
 export interface CachedFormValidator {
   formId: string;
@@ -22,7 +25,9 @@ export interface CachedFormValidator {
 const validatorCache = new LRUCache<string, CachedFormValidator>({ max: 1000 });
 const inFlight = new Map<string, Promise<CachedFormValidator>>();
 
-export async function getValidator(formVersionId: string): Promise<CachedFormValidator> {
+export async function getValidator(
+  formVersionId: string,
+): Promise<CachedFormValidator> {
   // 1. Hot path: already compiled in memory with metadata
   const cached = validatorCache.get(formVersionId);
   if (cached) return cached;
@@ -39,7 +44,7 @@ export async function getValidator(formVersionId: string): Promise<CachedFormVal
     }
     if (!version.enabled) {
       throw new Error(
-        `Form version ${formVersionId} is disabled (formId=${version.formId}, productId=${version.productId})`
+        `Form version ${formVersionId} is disabled (formId=${version.formId}, productId=${version.productId})`,
       );
     }
 

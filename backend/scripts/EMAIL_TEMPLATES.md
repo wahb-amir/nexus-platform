@@ -4,14 +4,14 @@
 
 ## Quick Index
 
-| Name | Version | Status | Variables |
-| :--- | :---: | :---: | :--- |
-| `account_activation` | v1 | Active | `challenge_id`, `expires_in`, `otp`, `user_name`, `verification_url`, `year` |
-| `test_html_email` | v1 | Active | `name` |
-| `test_styled_order_email` | v1 | Active | `actionUrl` |
-| `test_text_email` | v1 | Active | `name` |
-| `test_welcome_email` | v1 | Active | `name` |
-| `workspace_invitation` | v1 | Active | `expires_in`, `invite_url`, `owner_name`, `role`, `user_name`, `workspace_description`, `workspace_name`, `year` |
+| Name                      | Version | Status | Variables                                                                                                        |
+| :------------------------ | :-----: | :----: | :--------------------------------------------------------------------------------------------------------------- |
+| `account_activation`      |   v1    | Active | `challenge_id`, `expires_in`, `otp`, `user_name`, `verification_url`, `year`                                     |
+| `test_html_email`         |   v1    | Active | `name`                                                                                                           |
+| `test_styled_order_email` |   v1    | Active | `actionUrl`                                                                                                      |
+| `test_text_email`         |   v1    | Active | `name`                                                                                                           |
+| `test_welcome_email`      |   v1    | Active | `name`                                                                                                           |
+| `workspace_invitation`    |   v1    | Active | `expires_in`, `invite_url`, `owner_name`, `role`, `user_name`, `workspace_description`, `workspace_name`, `year` |
 
 ---
 

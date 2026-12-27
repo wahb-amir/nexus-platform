@@ -6,11 +6,15 @@ type EmailJobStore = ReturnType<typeof createEmailJobsRepository>;
 
 function renderTemplate(
   template: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
 ): string {
   return template.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_match, path: string) => {
     const value = path.split(".").reduce<unknown>((current, segment) => {
-      if (current !== null && typeof current === "object" && segment in current) {
+      if (
+        current !== null &&
+        typeof current === "object" &&
+        segment in current
+      ) {
         return (current as Record<string, unknown>)[segment];
       }
       return undefined;
@@ -24,7 +28,9 @@ function getPayloadObject(payload: unknown): Record<string, unknown> {
   if (typeof payload === "string") {
     try {
       const parsed: unknown = JSON.parse(payload);
-      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      return parsed !== null &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed)
         ? (parsed as Record<string, unknown>)
         : {};
     } catch {
@@ -32,7 +38,11 @@ function getPayloadObject(payload: unknown): Record<string, unknown> {
     }
   }
 
-  if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
+  if (
+    payload !== null &&
+    typeof payload === "object" &&
+    !Array.isArray(payload)
+  ) {
     return payload as Record<string, unknown>;
   }
 
@@ -42,7 +52,7 @@ function getPayloadObject(payload: unknown): Record<string, unknown> {
 export async function processEmailJob(
   job: ClaimedEmailJob,
   workerId: string,
-  emailJobStore: EmailJobStore
+  emailJobStore: EmailJobStore,
 ) {
   let result;
 
@@ -70,7 +80,7 @@ export async function processEmailJob(
       throw new EmailDeliveryError(
         `Template ${job.template_id} has neither html_content nor text_content`,
         "TEMPLATE_RENDER_FAILED",
-        false
+        false,
       );
     }
 
@@ -88,12 +98,12 @@ export async function processEmailJob(
   const updated = await emailJobStore.markEmailJobSent(
     job.id,
     workerId,
-    result.id
+    result.id,
   );
 
   if (!updated) {
     console.error(
-      `[EmailWorker] Could not mark sent; ownership lost: ${job.id}`
+      `[EmailWorker] Could not mark sent; ownership lost: ${job.id}`,
     );
   }
 }
@@ -102,7 +112,7 @@ async function handleEmailError(
   job: ClaimedEmailJob,
   workerId: string,
   emailJobStore: EmailJobStore,
-  error: unknown
+  error: unknown,
 ) {
   const deliveryError =
     error instanceof EmailDeliveryError
@@ -110,7 +120,7 @@ async function handleEmailError(
       : new EmailDeliveryError(
           error instanceof Error ? error.message : String(error),
           "UNKNOWN",
-          true
+          true,
         );
 
   if (!deliveryError.retryable) {
@@ -118,22 +128,19 @@ async function handleEmailError(
       job.id,
       workerId,
       deliveryError.code,
-      deliveryError.message
+      deliveryError.message,
     );
 
     return;
   }
 
-  const delay = Math.min(
-    30 * 2 ** Math.max(job.attempts - 1, 0),
-    1800
-  );
+  const delay = Math.min(30 * 2 ** Math.max(job.attempts - 1, 0), 1800);
 
   await emailJobStore.retryEmailJob(
     job.id,
     workerId,
     deliveryError.code,
     deliveryError.message,
-    delay
+    delay,
   );
 }

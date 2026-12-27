@@ -25,7 +25,7 @@ async function shutdown() {
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
-worker.start().catch(async (error:Error) => {
+worker.start().catch(async (error: Error) => {
   console.error("[Worker] Fatal error:", error);
   await shutdown();
 });

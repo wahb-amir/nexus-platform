@@ -140,10 +140,12 @@ function buildFieldRule(field: FieldDefinition): z.ZodType {
 
     case "file": {
       const mimeSchema = field.allowedMimeTypes?.length
-        ? z.string().refine(
-            (mime) => field.allowedMimeTypes!.includes(mime),
-            "Unsupported file type"
-          )
+        ? z
+            .string()
+            .refine(
+              (mime) => field.allowedMimeTypes!.includes(mime),
+              "Unsupported file type",
+            )
         : z.string().min(1);
 
       const sizeSchema =
@@ -165,7 +167,7 @@ function buildFieldRule(field: FieldDefinition): z.ZodType {
 }
 
 export function compileValidationSchema(
-  definition: FormSchemaDefinition
+  definition: FormSchemaDefinition,
 ): CompiledValidator {
   const shape: Record<string, z.ZodType> = {};
 
@@ -173,7 +175,7 @@ export function compileValidationSchema(
     shape[field.name] = buildFieldRule(field);
   }
 
-  const schema = z.object(shape).strict(); 
+  const schema = z.object(shape).strict();
 
   return {
     validate(input: unknown): ValidationResult {

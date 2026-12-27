@@ -8,7 +8,6 @@ import {
   signJwt,
   hashToken,
 } from "@/utils/token.js";
-import {env} from "@/config/env.js"
 
 const LoginRequestBodySchema = z.object({
   email: z.string().trim().pipe(z.email()),
@@ -58,11 +57,11 @@ const users: FastifyPluginAsync = async (fastify) => {
       return reply.code(401).send({ error: "Invalid credentials" });
     }
     const user = userRes.rows[0];
-    if (user.status !=="verified") {
+    if (user.status !== "verified") {
       return reply.code(403).send({
-              error: "USER_UNVERIFIED_EXISTS",
-              message: "Verify your email before logging in.",
-            });
+        error: "USER_UNVERIFIED_EXISTS",
+        message: "Verify your email before logging in.",
+      });
     }
     const passwordMatch = await verifyPassword(user.password_hash, password);
     if (!passwordMatch) {
@@ -97,13 +96,13 @@ const users: FastifyPluginAsync = async (fastify) => {
       expires: expiresAt,
     });
     reply.setCookie("access_token", accessToken, {
-      httpOnly:true,
+      httpOnly: true,
       secure: true,
       sameSite: "strict",
       path: "/",
       expires: new Date(Date.now() + 15 * 60 * 1000),
-  });
-  reply.setCookie("session_id", sid, {
+    });
+    reply.setCookie("session_id", sid, {
       httpOnly: true,
       secure: true,
       sameSite: "strict",
@@ -114,7 +113,6 @@ const users: FastifyPluginAsync = async (fastify) => {
       message: "Login successful",
     });
   });
-
 };
 
 export default users;

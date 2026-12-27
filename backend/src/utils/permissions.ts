@@ -18,30 +18,30 @@ export interface PermissionUtils {
   hasPermission(
     userId: string,
     permissionCode: string,
-    client?: DbQueryable
+    client?: DbQueryable,
   ): Promise<boolean>;
   getEffectivePermissions(
     userId: string,
-    client?: DbQueryable
+    client?: DbQueryable,
   ): Promise<string[]>;
   getUserOverrides(
     userId: string,
-    client?: DbQueryable
+    client?: DbQueryable,
   ): Promise<UserPermissionOverride[]>;
   grantUserPermission(
     userId: string,
     permissionCode: string,
-    client?: DbQueryable
+    client?: DbQueryable,
   ): Promise<UserPermissionChangeResult>;
   denyUserPermission(
     userId: string,
     permissionCode: string,
-    client?: DbQueryable
+    client?: DbQueryable,
   ): Promise<UserPermissionChangeResult>;
   removeUserPermission(
     userId: string,
     permissionCode: string,
-    client?: DbQueryable
+    client?: DbQueryable,
   ): Promise<boolean>;
 }
 
@@ -52,11 +52,11 @@ export interface PermissionUtils {
 export function createPermissionUtils(pool: Pool): PermissionUtils {
   async function getPermissionId(
     code: string,
-    db: DbQueryable = pool
+    db: DbQueryable = pool,
   ): Promise<string> {
     const { rows } = await db.query<{ id: string }>(
       `SELECT id FROM permissions WHERE code = $1`,
-      [code]
+      [code],
     );
     if (rows.length === 0) {
       throw new Error(`Unknown permission code: "${code}"`);
@@ -67,7 +67,7 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
   async function hasPermission(
     userId: string,
     permissionCode: string,
-    db: DbQueryable = pool
+    db: DbQueryable = pool,
   ): Promise<boolean> {
     const { rows } = await db.query<{ can_perform: boolean }>(
       `
@@ -92,14 +92,14 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
         FALSE
       ) AS can_perform
       `,
-      [userId, permissionCode]
+      [userId, permissionCode],
     );
     return Boolean(rows[0]?.can_perform);
   }
 
   async function getEffectivePermissions(
     userId: string,
-    db: DbQueryable = pool
+    db: DbQueryable = pool,
   ): Promise<string[]> {
     const { rows } = await db.query<{ code: string }>(
       `
@@ -127,14 +127,14 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
       HAVING BOOL_AND(allowed)
       ORDER BY code
       `,
-      [userId]
+      [userId],
     );
     return rows.map((r) => r.code);
   }
 
   async function getUserOverrides(
     userId: string,
-    db: DbQueryable = pool
+    db: DbQueryable = pool,
   ): Promise<UserPermissionOverride[]> {
     const { rows } = await db.query<UserPermissionOverride>(
       `
@@ -144,7 +144,7 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
       WHERE up.user_id = $1
       ORDER BY p.code
       `,
-      [userId]
+      [userId],
     );
     return rows;
   }
@@ -153,7 +153,7 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
     userId: string,
     permissionCode: string,
     allowed: boolean,
-    db: DbQueryable = pool
+    db: DbQueryable = pool,
   ): Promise<UserPermissionChangeResult> {
     const permissionId = await getPermissionId(permissionCode, db);
     await db.query(
@@ -163,7 +163,7 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
       ON CONFLICT (user_id, permission_id)
       DO UPDATE SET allowed = EXCLUDED.allowed
       `,
-      [userId, permissionId, allowed]
+      [userId, permissionId, allowed],
     );
     return { userId, permissionCode, allowed };
   }
@@ -171,7 +171,7 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
   async function grantUserPermission(
     userId: string,
     permissionCode: string,
-    db: DbQueryable = pool
+    db: DbQueryable = pool,
   ): Promise<UserPermissionChangeResult> {
     return setUserPermissionOverride(userId, permissionCode, true, db);
   }
@@ -179,7 +179,7 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
   async function denyUserPermission(
     userId: string,
     permissionCode: string,
-    db: DbQueryable = pool
+    db: DbQueryable = pool,
   ): Promise<UserPermissionChangeResult> {
     return setUserPermissionOverride(userId, permissionCode, false, db);
   }
@@ -187,7 +187,7 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
   async function removeUserPermission(
     userId: string,
     permissionCode: string,
-    db: DbQueryable = pool
+    db: DbQueryable = pool,
   ): Promise<boolean> {
     const permissionId = await getPermissionId(permissionCode, db);
     const { rowCount } = await db.query(
@@ -195,7 +195,7 @@ export function createPermissionUtils(pool: Pool): PermissionUtils {
       DELETE FROM user_permissions
       WHERE user_id = $1 AND permission_id = $2
       `,
-      [userId, permissionId]
+      [userId, permissionId],
     );
     return (rowCount ?? 0) > 0;
   }

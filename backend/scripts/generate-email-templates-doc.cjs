@@ -1,12 +1,13 @@
+const fs = require("fs");
+const path = require("path");
+const { Client } = require("pg");
 
-const fs = require('fs');
-const path = require('path');
-const { Client } = require('pg');
-
-const envFile = path.join(__dirname, '..', '.env');
+const envFile = path.join(__dirname, "..", ".env");
 if (fs.existsSync(envFile)) {
-  for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
-    const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+  for (const line of fs.readFileSync(envFile, "utf8").split(/\r?\n/)) {
+    const match = line.match(
+      /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/,
+    );
     if (!match || process.env[match[1]] !== undefined) continue;
 
     let value = match[2];
@@ -16,7 +17,7 @@ if (fs.existsSync(envFile)) {
     ) {
       value = value.slice(1, -1);
     } else {
-      value = value.replace(/\s+#.*$/, '').trim();
+      value = value.replace(/\s+#.*$/, "").trim();
     }
     process.env[match[1]] = value;
   }
@@ -41,25 +42,32 @@ function extractVariables(...sources) {
 
 function generateMarkdown(rows) {
   const lines = [
-    '# Email Templates Reference',
-    '',
+    "# Email Templates Reference",
+    "",
     `> Generated on ${new Date().toISOString()} — ${rows.length} template version(s) found.`,
-    '',
-    '## Quick Index',
-    '',
-    '| Name | Version | Status | Variables |',
-    '| :--- | :---: | :---: | :--- |',
+    "",
+    "## Quick Index",
+    "",
+    "| Name | Version | Status | Variables |",
+    "| :--- | :---: | :---: | :--- |",
   ];
 
   // Index table
   for (const row of rows) {
-    const vars = extractVariables(row.subject, row.html_content, row.text_content);
-    const status = row.is_active ? 'Active' : 'Inactive';
-    const varList = vars.length > 0 ? vars.map((v) => `\`${v}\``).join(', ') : '_None_';
-    lines.push(`| \`${row.name}\` | v${row.version} | ${status} | ${varList} |`);
+    const vars = extractVariables(
+      row.subject,
+      row.html_content,
+      row.text_content,
+    );
+    const status = row.is_active ? "Active" : "Inactive";
+    const varList =
+      vars.length > 0 ? vars.map((v) => `\`${v}\``).join(", ") : "_None_";
+    lines.push(
+      `| \`${row.name}\` | v${row.version} | ${status} | ${varList} |`,
+    );
   }
 
-  lines.push('', '---', '');
+  lines.push("", "---", "");
 
   // Detailed sections grouped by template name
   const grouped = new Map();
@@ -70,32 +78,40 @@ function generateMarkdown(rows) {
   }
 
   for (const [name, versions] of grouped.entries()) {
-    lines.push(`## \`${name}\``, '');
+    lines.push(`## \`${name}\``, "");
 
     for (const row of versions) {
-      const vars = extractVariables(row.subject, row.html_content, row.text_content);
-      const statusBadge = row.is_active ? 'Active' : 'Inactive';
+      const vars = extractVariables(
+        row.subject,
+        row.html_content,
+        row.text_content,
+      );
+      const statusBadge = row.is_active ? "Active" : "Inactive";
 
-      lines.push(`### Version ${row.version} (${statusBadge})`, '');
+      lines.push(`### Version ${row.version} (${statusBadge})`, "");
       lines.push(`- **Template ID:** \`${row.id}\``);
-      lines.push(`- **Subject:** ${row.subject ? `\`${row.subject}\`` : '_None_'}`);
+      lines.push(
+        `- **Subject:** ${row.subject ? `\`${row.subject}\`` : "_None_"}`,
+      );
       lines.push(
         `- **Variables (${vars.length}):** ${
-          vars.length > 0 ? vars.map((v) => `\`${v}\``).join(', ') : '_None_'
-        }`
+          vars.length > 0 ? vars.map((v) => `\`${v}\``).join(", ") : "_None_"
+        }`,
       );
-      lines.push('');
+      lines.push("");
 
       if (vars.length > 0) {
-        const examplePayload = Object.fromEntries(vars.map((v) => [v, `<${v}>`]));
-        lines.push('**Example payload:**', '', '```json');
+        const examplePayload = Object.fromEntries(
+          vars.map((v) => [v, `<${v}>`]),
+        );
+        lines.push("**Example payload:**", "", "```json");
         lines.push(JSON.stringify(examplePayload, null, 2));
-        lines.push('```', '');
+        lines.push("```", "");
       }
     }
   }
 
-  return lines.join('\n');
+  return lines.join("\n");
 }
 
 async function main() {
@@ -114,8 +130,8 @@ async function main() {
     `);
 
     const markdown = generateMarkdown(rows);
-    const outputPath = path.resolve(process.cwd(), 'EMAIL_TEMPLATES.md');
-    fs.writeFileSync(outputPath, markdown, 'utf-8');
+    const outputPath = path.resolve(process.cwd(), "EMAIL_TEMPLATES.md");
+    fs.writeFileSync(outputPath, markdown, "utf-8");
 
     console.log(`Saved ${rows.length} template version(s) to ${outputPath}`);
   } finally {
@@ -123,6 +139,6 @@ async function main() {
   }
 }
 main().catch((err) => {
-  console.error('Failed to generate email templates doc:', err);
+  console.error("Failed to generate email templates doc:", err);
   process.exit(1);
 });

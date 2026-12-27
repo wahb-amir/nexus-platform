@@ -1,4 +1,3 @@
-
 import { randomUUID } from "node:crypto";
 import { createEmailJobsRepository } from "./index.js";
 import { processEmailJob } from "./email.service.js";
@@ -14,10 +13,7 @@ export function createEmailWorker() {
   const emailJobs = createEmailJobsRepository(pool);
 
   async function processNextJob() {
-    const job = await emailJobs.claimNextEmailJob(
-      workerId,
-      LEASE_SECONDS
-    );
+    const job = await emailJobs.claimNextEmailJob(workerId, LEASE_SECONDS);
     if (!job) return false;
 
     await processEmailJob(job, workerId, emailJobs);
@@ -31,7 +27,9 @@ export function createEmailWorker() {
     while (running) {
       try {
         const processed = await processNextJob();
-        console.log(`[EmailWorker] Processed job: ${processed} workerId=${workerId}`);
+        console.log(
+          `[EmailWorker] Processed job: ${processed} workerId=${workerId}`,
+        );
         if (!processed && running) {
           await sleep(POLL_INTERVAL);
         }

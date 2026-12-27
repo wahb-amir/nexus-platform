@@ -8,6 +8,9 @@ export default defineConfig({
     },
   },
   test: {
+    reporters: [
+      fileURLToPath(new URL("./env-mismatch-reporter.ts", import.meta.url)),
+    ],
     environment: "node",
     setupFiles: ["./setup.ts"],
   },

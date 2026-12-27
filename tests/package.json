@@ -10,8 +10,12 @@
     "test:e2e": "vitest run e2e"
   },
   "devDependencies": {
+    "@testcontainers/postgresql": "^12.2.4",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "testcontainers": "^12.2.4",
     "vitest": "^3.2.4"
   },
   "dependencies": {

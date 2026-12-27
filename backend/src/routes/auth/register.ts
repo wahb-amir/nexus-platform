@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { createEmailJobsRepository } from "@/module/email/index.js";
 import { env } from "@/config/env.js";
 import { PoolClient } from "pg";
+import { EncryptedOtp, encryptOtp } from "@/utils/encryption.js";
 
 const RegisterRequestBodySchema = z.object({
   username: z.string().trim().min(3).max(32),
@@ -81,6 +82,7 @@ const registerRouter: FastifyPluginAsync = async (fastify) => {
         }
 
         const otp = generateOTP();
+        const encryptedOtp: EncryptedOtp = encryptOtp(otp);
         const hashedOtp = hashToken(otp);
         const challengeId = randomUUID();
         const expiresMinutes = 10;
@@ -98,7 +100,7 @@ const registerRouter: FastifyPluginAsync = async (fastify) => {
             templateName: "account_activation",
             payload: {
               user_name: username,
-              otp,
+              otp: encryptedOtp,
               challenge_id: challengeId,
               verification_url: `${env.APP_URL}/activate?challengeId=${challengeId}`,
               expires_in: `${expiresMinutes} minutes`,

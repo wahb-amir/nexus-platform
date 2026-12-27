@@ -55,8 +55,29 @@ export default defineConfig({
           hookTimeout: 60000,
         },
       },
+
+      {
+        resolve: {
+          alias: {
+            "@": backendSrc,
+          },
+        },
+        test: {
+          name: "e2e",
+
+          include: [
+            "e2e/**/*.test.ts",
+          ],
+
+          setupFiles: [
+            "./setup/setup.ts",
+          ],
+        },
+      },
     ],
     environment: "node",
-    maxWorkers: 1,
+    minWorkers: 1,
+    maxWorkers: 2,
+    maxConcurrency: 2,
   },
 });

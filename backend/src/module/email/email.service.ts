@@ -1,8 +1,19 @@
 import type { ClaimedEmailJob } from "@/types/email.js";
+import { decryptOtp } from "@/utils/encryption.js";
 import type { createEmailJobsRepository } from "./index.js";
 import { EmailDeliveryError, sendEmail } from "./resend.provider.js";
 
 type EmailJobStore = ReturnType<typeof createEmailJobsRepository>;
+type EmailProcessingStage = "preparing" | "sending";
+
+const RETRYABLE_NETWORK_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+]);
 
 function renderTemplate(
   template: string,
@@ -49,15 +60,53 @@ function getPayloadObject(payload: unknown): Record<string, unknown> {
   return {};
 }
 
+function isEncryptedOtp(
+  value: unknown,
+): value is { algorithm: string; keyId: string; ciphertext: string } {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  const encryptedOtp = value as Record<string, unknown>;
+  return (
+    typeof encryptedOtp.algorithm === "string" &&
+    typeof encryptedOtp.keyId === "string" &&
+    typeof encryptedOtp.ciphertext === "string"
+  );
+}
+
 export async function processEmailJob(
   job: ClaimedEmailJob,
   workerId: string,
   emailJobStore: EmailJobStore,
 ) {
+  let stage: EmailProcessingStage = "preparing";
   let result;
 
   try {
     const payload = getPayloadObject(job.payload);
+
+    // TODO: Add comprehensive email payload validation based on the selected
+    // email template before rendering or sending the message.
+    if (job.type === "account_activation") {
+      const encryptedOtp = payload.otp;
+      if (isEncryptedOtp(encryptedOtp)) {
+        payload.otp = decryptOtp(encryptedOtp).toString("utf8");
+      } else if (
+        typeof encryptedOtp === "string" &&
+        /^\d{6}$/.test(encryptedOtp)
+      ) {
+        // Drain activation jobs queued before OTP encryption was introduced.
+        payload.otp = encryptedOtp;
+      } else {
+        throw new EmailDeliveryError(
+          "Invalid OTP in account activation email",
+          "TEMPLATE_RENDER_FAILED",
+          false,
+        );
+      }
+    }
+
     const subject = renderTemplate(job.subject, payload);
     const html =
       job.html_content !== null && job.html_content !== undefined
@@ -84,6 +133,7 @@ export async function processEmailJob(
       );
     }
 
+    stage = "sending";
     result = await sendEmail({
       to: job.recipient,
       subject,
@@ -91,7 +141,7 @@ export async function processEmailJob(
       idempotencyKey: `email-job/${job.id}`,
     });
   } catch (error) {
-    await handleEmailError(job, workerId, emailJobStore, error);
+    await handleEmailError(job, workerId, emailJobStore, error, stage);
     return;
   }
 
@@ -113,15 +163,9 @@ async function handleEmailError(
   workerId: string,
   emailJobStore: EmailJobStore,
   error: unknown,
+  stage: EmailProcessingStage,
 ) {
-  const deliveryError =
-    error instanceof EmailDeliveryError
-      ? error
-      : new EmailDeliveryError(
-          error instanceof Error ? error.message : String(error),
-          "UNKNOWN",
-          true,
-        );
+  const deliveryError = getDeliveryError(error, stage);
 
   if (!deliveryError.retryable) {
     await emailJobStore.failEmailJob(
@@ -143,4 +187,61 @@ async function handleEmailError(
     deliveryError.message,
     delay,
   );
+}
+
+function getDeliveryError(
+  error: unknown,
+  stage: EmailProcessingStage,
+): EmailDeliveryError {
+  if (error instanceof EmailDeliveryError) {
+    return error;
+  }
+
+  const message = formatErrorDetails(error);
+  if (stage === "preparing") {
+    return new EmailDeliveryError(message, "TEMPLATE_RENDER_FAILED", false);
+  }
+
+  const code = getSystemErrorCode(error);
+  if (code && RETRYABLE_NETWORK_ERROR_CODES.has(code)) {
+    return new EmailDeliveryError(
+      message,
+      "PROVIDER_UNAVAILABLE",
+      true,
+    );
+  }
+
+  return new EmailDeliveryError(message, "UNKNOWN", true);
+}
+
+function formatErrorDetails(error: unknown): string {
+  if (error instanceof Error) {
+    const code = getSystemErrorCode(error);
+    return `${error.stack ?? `${error.name}: ${error.message}`}${
+      code ? `\nSystem error code: ${code}` : ""
+    }`;
+  }
+
+  if (typeof error === "string") {
+    return error;
+  }
+
+  try {
+    return JSON.stringify(error) ?? String(error);
+  } catch {
+    return String(error);
+  }
+}
+
+function getSystemErrorCode(error: unknown): string | undefined {
+  if (
+    error !== null &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof error.code === "string"
+  ) {
+    return error.code;
+  }
+
+  return undefined;
 }

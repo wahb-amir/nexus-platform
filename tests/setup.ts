@@ -1,4 +1,9 @@
 import { vi } from "vitest";
+import { generateKeyPairSync } from "node:crypto";
+
+const { privateKey, publicKey } = generateKeyPairSync("ec", {
+  namedCurve: "P-256",
+});
 
 vi.mock("@/config/env.js", () => ({
   env: {
@@ -9,7 +14,15 @@ vi.mock("@/config/env.js", () => ({
     EMAIL_FROM: "test@example.com",
     RESEND_API_KEY: "test-key",
     APP_URL: "http://localhost:3000",
-    JWT_SECRET: "test-private-key",
-    JWT_PUBLIC_KEY: "test-public-key",
+
+    JWT_SECRET: privateKey.export({
+      type: "pkcs8",
+      format: "pem",
+    }),
+
+    JWT_PUBLIC_KEY: publicKey.export({
+      type: "spki",
+      format: "pem",
+    }),
   },
 }));

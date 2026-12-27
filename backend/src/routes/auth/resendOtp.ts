@@ -6,6 +6,7 @@ import { randomUUID } from "crypto";
 import { PoolClient } from "pg";
 import { env } from "@/config/env.js";
 import { z } from "zod";
+import { EncryptedOtp, encryptOtp } from "@/utils/encryption.js";
 const emailJobsRepository = createEmailJobsRepository(pool);
 
 type UserStatus = "unverified" | "verified" | "banned";
@@ -21,10 +22,13 @@ const resendOtp: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       let client: PoolClient | null = null;
       try {
-        const email = resendOtpSchema.parse(request.body);
+        const parsedBody = resendOtpSchema.safeParse(request.body);
 
-        if (!email) return reply.code(400).send({ error: "Invalid payload" });
+        if (!parsedBody.success) {
+          return reply.code(400).send({ error: "Invalid payload" });
+        }
 
+        const email = parsedBody.data.email.toLowerCase();
         client = await pool.connect();
         await client.query("BEGIN");
         const userResult = await client.query<{
@@ -33,19 +37,29 @@ const resendOtp: FastifyPluginAsync = async (fastify) => {
           username: string;
           status: UserStatus;
         }>(
-          "SELECT id,email,username,status FROM users where email=$1 FOR UPDATE SKIP LOCKED",
+          "SELECT id,email,username,status FROM users WHERE email=$1 FOR UPDATE",
           [email],
         );
-        if (userResult.rowCount === 0) {
+        const user = userResult.rows[0];
+        if (!user) {
           await client.query("ROLLBACK");
-          return reply.code(409).send({
+          return reply.code(404).send({
             success: false,
-            message: "A request is already being processed.",
-            code: "REQUEST_IN_PROGRESS",
+            message: "User not found.",
+            code: "USER_NOT_FOUND",
           });
         }
 
-        if (userResult.rows[0].status !== "unverified") {
+        if (user.status === "banned") {
+          await client.query("ROLLBACK");
+          return reply.code(403).send({
+            success: false,
+            message: "User account is banned.",
+            code: "USER_BANNED",
+          });
+        }
+
+        if (user.status === "verified") {
           await client.query("ROLLBACK");
 
           return reply.code(409).send({
@@ -61,7 +75,7 @@ const resendOtp: FastifyPluginAsync = async (fastify) => {
     WHERE user_id = $1
       AND expires_at > NOW() + INTERVAL '3 minutes'
 ) AS exist`,
-          [userResult.rows[0].id],
+          [user.id],
         );
         if (isActiveOtp.rows[0].exist) {
           await client.query("ROLLBACK");
@@ -74,27 +88,28 @@ const resendOtp: FastifyPluginAsync = async (fastify) => {
 
         await client.query(
           "DELETE FROM email_verification_otps WHERE user_id = $1",
-          [userResult.rows[0].id],
+          [user.id],
         );
 
         const otp = generateOTP();
+        const encryptedOtp: EncryptedOtp = encryptOtp(otp);
         const hashedOtp = hashToken(otp);
         const challengeId = randomUUID();
         const expiresMinutes = 10;
 
         await client.query(
           "INSERT INTO email_verification_otps (user_id, otp_hash, challenge_id, expires_at) VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 minute'))",
-          [userResult.rows[0].id, hashedOtp, challengeId, expiresMinutes],
+          [user.id, hashedOtp, challengeId, expiresMinutes],
         );
 
         await emailJobsRepository.enqueueEmailJob(
           {
             type: "account_activation",
-            recipient: userResult.rows[0].email,
+            recipient: user.email,
             templateName: "account_activation",
             payload: {
-              user_name: userResult.rows[0].username,
-              otp,
+              user_name: user.username,
+              otp: encryptedOtp,
               challenge_id: challengeId,
               verification_url: `${env.APP_URL}/activate?challengeId=${challengeId}`,
               expires_in: `${expiresMinutes} minutes`,

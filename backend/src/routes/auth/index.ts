@@ -3,12 +3,13 @@ import loginRouter from "./login.js";
 import registerRouter from "./register.js";
 import refreshRouter from "./refresh.js";
 import verifyOtpRouter from "./verifyOtp.js";
-
+import ResendOtpRouter from "./resendOtp.js";
 const routeRateLimits = new Map([
   ["/login", { max: 5, timeWindow: "1 minute" }],
   ["/register", { max: 3, timeWindow: "1 hour" }],
   ["/refresh", { max: 10, timeWindow: "1 minute" }],
   ["/verify-otp", { max: 3, timeWindow: "1 minute" }],
+  ["/resend-otp", { max: 3, timeWindow: "1 hour" }],
 ]);
 
 const authRouter: FastifyPluginAsync = async (fastify) => {
@@ -38,6 +39,7 @@ const authRouter: FastifyPluginAsync = async (fastify) => {
   fastify.register(registerRouter);
   fastify.register(refreshRouter);
   fastify.register(verifyOtpRouter);
+  fastify.register(ResendOtpRouter);
 };
 
 export default authRouter;

@@ -224,4 +224,49 @@ describe("Auth routes", () => {
     });
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
   });
+
+  it("Register with invalid email", async () => {
+    const response = await postRegister({
+      username: "testuser",
+      email: "invalid-email",
+      password: "TestPassword123!",
+    },
+    {
+      headers: { "Content-Type": "application/json" }
+    }
+  );
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "Invalid request body" });
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("Register with short password", async () => {
+    const response = await postRegister({
+      username: "testuser",
+      email: "test@example.com",
+      password: "short",
+    },
+    {
+      headers: { "Content-Type": "application/json" }
+    }
+  );
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "Invalid request body" });
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("Register new user", async () => {
+    const response = await postRegister({
+      username: TEST_ACCOUNTS.registerNew.username,
+      email: TEST_ACCOUNTS.registerNew.email,
+      password: TEST_ACCOUNTS.registerNew.password,
+    },
+    {
+      headers: { "Content-Type": "application/json" }
+    }
+  );
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toEqual({ message: "Registration successful" });
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
 })

@@ -26,6 +26,13 @@ export const TEST_ACCOUNTS = {
     password: "TestPassword123!",
     status: "banned",
   },
+  registerNew: {
+    username: "register_new_test",
+    email: "register_new@example.test",
+    password: "TestPassword123!",
+    status: "unverified",
+    seed: false,
+  },
 } as const;
 
 let container: StartedPostgreSqlContainer | undefined;
@@ -51,8 +58,6 @@ export async function startTestDatabase(): Promise<Pool> {
 
   await runMigrations(pool);
   await seedTestAccounts(pool);
-
-  console.log("Test database is ready.");
   return pool;
 }
 
@@ -92,8 +97,12 @@ async function runMigrations(pool: Pool): Promise<void> {
 }
 
 async function seedTestAccounts(pool: Pool): Promise<void> {
-  await withProgress("Seeding 3 test accounts", async () => {
-    for (const account of Object.values(TEST_ACCOUNTS)) {
+  const accounts = Object.values(TEST_ACCOUNTS).filter(
+    (account) => !("seed" in account) || account.seed,
+  );
+
+  await withProgress(`Seeding ${accounts.length} test accounts`, async () => {
+    for (const account of accounts) {
       await pool.query(
         `INSERT INTO users (username, email, password_hash, status)
          VALUES ($1, $2, $3, $4)`,

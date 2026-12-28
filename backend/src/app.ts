@@ -9,19 +9,21 @@ import { env } from "@/config/env.js";
 export function buildApp() {
   const app = Fastify({
     logger:
-      process.env.NODE_ENV === "production"
-        ? true
-        : {
-            transport: {
-              target: "pino-pretty",
-              options: {
-                colorize: true,
-                ignore: "pid,hostname",
-                singleLine: true,
-                translateTime: "SYS:standard",
+      env.NODE_ENV === "test"
+        ? { level: "warn" }
+        : env.NODE_ENV === "production"
+          ? true
+          : {
+              transport: {
+                target: "pino-pretty",
+                options: {
+                  colorize: true,
+                  ignore: "pid,hostname",
+                  singleLine: true,
+                  translateTime: "SYS:standard",
+                },
               },
             },
-          },
     trustProxy: env.NODE_ENV === "production" ? true : false,
   });
 

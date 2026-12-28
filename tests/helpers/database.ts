@@ -39,6 +39,7 @@ let container: StartedPostgreSqlContainer | undefined;
 let pool: Pool | undefined;
 
 export async function startTestDatabase(): Promise<Pool> {
+  const start = performance.now();
   container = await withProgress(
     "Starting PostgreSQL container (pulling image if needed)",
     () =>
@@ -58,6 +59,8 @@ export async function startTestDatabase(): Promise<Pool> {
 
   await runMigrations(pool);
   await seedTestAccounts(pool);
+  const end = performance.now();
+  console.log(`Test database started in ${(end - start).toFixed(2)} ms`);
   return pool;
 }
 

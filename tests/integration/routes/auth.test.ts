@@ -1,7 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { verifyJwt } from "@/utils/token.js";
+import { hashToken, verifyJwt } from "@/utils/token.js";
 import { getTestPool, TEST_ACCOUNTS } from "../../helpers/database.js";
 import { getIntegrationApp } from "../../setup/integration.setup.js";
+
+async function getSessionCount(email: string): Promise<number> {
+  const pool = getTestPool();
+  if (!pool) {
+    throw new Error("Test database is not initialized.");
+  }
+
+  const result = await pool.query<{ count: number }>(
+    `SELECT COUNT(*)::int AS count
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE u.email = $1`,
+    [email],
+  );
+  return result.rows[0]!.count;
+}
+
+function postLogin(
+  payload: Record<string, string>,
+  remoteAddress: string,
+) {
+  return getIntegrationApp().inject({
+    method: "POST",
+    url: "/api/auth/login",
+    payload,
+    remoteAddress,
+  });
+}
 
 describe("Auth routes", () => {
   it("Login verified user", async () => {
@@ -60,6 +88,9 @@ describe("Auth routes", () => {
     const sessionId = response.cookies.find(
       (cookie) => cookie.name === "session_id",
     )!.value;
+    const refreshToken = response.cookies.find(
+      (cookie) => cookie.name === "refresh_token",
+    )!.value;
     const pool = getTestPool();
     if (!pool) {
       throw new Error("Test database is not initialized.");
@@ -88,8 +119,102 @@ describe("Auth routes", () => {
       iss: "nexus-platform",
       aud: "nexus-platform",
     });
+    const sessionResult = await pool.query<{
+      user_id: string;
+      refresh_token_hash: string;
+    }>(
+      "SELECT user_id, refresh_token_hash FROM sessions WHERE sid = $1",
+      [sessionId],
+    );
+    expect(sessionResult.rows).toHaveLength(1);
+    expect(sessionResult.rows[0]).toEqual({
+      user_id: user.id,
+      refresh_token_hash: hashToken(refreshToken),
+    });
+    expect(sessionResult.rows[0]!.refresh_token_hash).not.toBe(refreshToken);
     expect(sessionId).toMatch(
       /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i,
+    );
+  });
+  it("Login with normalized email", async () => {
+    const response = await postLogin(
+      {
+        email: `  ${TEST_ACCOUNTS.verified.email.toUpperCase()}  `,
+        password: TEST_ACCOUNTS.verified.password,
+      },
+      "127.0.0.2",
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ message: "Login successful" });
+  });
+  it("Login with unknown email and wrong password returns the same error", async () => {
+    const sessionCountBefore = await getSessionCount(
+      TEST_ACCOUNTS.verified.email,
+    );
+    const unknownEmailResponse = await postLogin(
+      {
+        email: "unknown@example.test",
+        password: TEST_ACCOUNTS.verified.password,
+      },
+      "127.0.0.3",
+    );
+    const wrongPasswordResponse = await postLogin(
+      {
+        email: TEST_ACCOUNTS.verified.email,
+        password: "WrongPassword123!",
+      },
+      "127.0.0.3",
+    );
+
+    expect(unknownEmailResponse.statusCode).toBe(401);
+    expect(unknownEmailResponse.json()).toEqual({ error: "Invalid credentials" });
+    expect(wrongPasswordResponse.statusCode).toBe(401);
+    expect(wrongPasswordResponse.json()).toEqual(unknownEmailResponse.json());
+    expect(unknownEmailResponse.cookies).toHaveLength(0);
+    expect(wrongPasswordResponse.cookies).toHaveLength(0);
+    expect(await getSessionCount(TEST_ACCOUNTS.verified.email)).toBe(
+      sessionCountBefore,
+    );
+  });
+  it.each([
+    [
+      "invalid email",
+      {
+        email: "not-an-email",
+        password: TEST_ACCOUNTS.verified.password,
+      },
+      "127.0.0.4",
+    ],
+    [
+      "missing email",
+      { password: TEST_ACCOUNTS.verified.password },
+      "127.0.0.5",
+    ],
+    [
+      "short password",
+      { email: TEST_ACCOUNTS.verified.email, password: "short" },
+      "127.0.0.6",
+    ],
+    [
+      "long password",
+      {
+        email: TEST_ACCOUNTS.verified.email,
+        password: "x".repeat(33),
+      },
+      "127.0.0.7",
+    ],
+  ])("Rejects login with %s", async (_case, payload, remoteAddress) => {
+    const sessionCountBefore = await getSessionCount(
+      TEST_ACCOUNTS.verified.email,
+    );
+    const response = await postLogin(payload, remoteAddress);
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "Invalid request body" });
+    expect(response.cookies).toHaveLength(0);
+    expect(await getSessionCount(TEST_ACCOUNTS.verified.email)).toBe(
+      sessionCountBefore,
     );
   });
   it("Login unverified user", async () => {
@@ -132,4 +257,4 @@ describe("Auth routes", () => {
     });
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
   });
-});
+})

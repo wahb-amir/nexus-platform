@@ -1,3 +1,4 @@
+import { STATUS_CODES } from "node:http";
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
@@ -22,6 +23,30 @@ export function buildApp() {
             },
           },
     trustProxy: env.NODE_ENV === "production" ? true : false,
+  });
+
+  app.setErrorHandler((error, request, reply) => {
+    const candidateStatusCode =
+      typeof error === "object" && error !== null && "statusCode" in error
+        ? error.statusCode
+        : undefined;
+    const statusCode =
+      typeof candidateStatusCode === "number" &&
+      candidateStatusCode >= 400 &&
+      candidateStatusCode < 600
+        ? candidateStatusCode
+        : 500;
+    const statusMessage = STATUS_CODES[statusCode] ?? "Internal Server Error";
+
+    if (statusCode >= 500) {
+      request.log.error({ err: error }, "Request failed");
+    }
+
+    return reply.status(statusCode).send({
+      error: statusMessage,
+      message: statusCode === 400 ? "Invalid request body" : statusMessage,
+      statusCode,
+    });
   });
 
   app.register(helmet);

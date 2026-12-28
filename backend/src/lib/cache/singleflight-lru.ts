@@ -24,6 +24,7 @@ export interface CachedFormValidator {
 
 const validatorCache = new LRUCache<string, CachedFormValidator>({ max: 1000 });
 const inFlight = new Map<string, Promise<CachedFormValidator>>();
+const cacheGenerations = new Map<string, number>();
 
 export async function getValidator(
   formVersionId: string,
@@ -37,6 +38,7 @@ export async function getValidator(
   if (existing) return existing;
 
   // 3. First request: fetch once, compile once, share the result
+  const generation = cacheGenerations.get(formVersionId) ?? 0;
   const promise = (async (): Promise<CachedFormValidator> => {
     const version = await loadFormVersion(formVersionId);
     if (!version) {
@@ -57,10 +59,14 @@ export async function getValidator(
       validator: compileValidationSchema(version.definition),
     };
 
-    validatorCache.set(formVersionId, entry);
+    if ((cacheGenerations.get(formVersionId) ?? 0) === generation) {
+      validatorCache.set(formVersionId, entry);
+    }
     return entry;
   })().finally(() => {
-    inFlight.delete(formVersionId);
+    if (inFlight.get(formVersionId) === promise) {
+      inFlight.delete(formVersionId);
+    }
   });
 
   inFlight.set(formVersionId, promise);
@@ -69,4 +75,9 @@ export async function getValidator(
 
 export function invalidateValidatorCache(formVersionId: string): void {
   validatorCache.delete(formVersionId);
+  cacheGenerations.set(
+    formVersionId,
+    (cacheGenerations.get(formVersionId) ?? 0) + 1,
+  );
+  inFlight.delete(formVersionId);
 }

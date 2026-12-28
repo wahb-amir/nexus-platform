@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { hashToken, verifyJwt } from "@/utils/token.js";
 import { getTestPool, TEST_ACCOUNTS } from "../../helpers/database.js";
-import { getIntegrationApp } from "../../setup/integration.setup.js";
+import { makeRequest } from "../../helpers/request.js";
 
 async function getSessionCount(email: string): Promise<number> {
   const pool = getTestPool();
@@ -19,31 +19,25 @@ async function getSessionCount(email: string): Promise<number> {
   return result.rows[0]!.count;
 }
 
-function postLogin(
+const postLogin = (
   payload: Record<string, string>,
-  remoteAddress: string,
-) {
-  return getIntegrationApp().inject({
-    method: "POST",
-    url: "/api/auth/login",
-    payload,
-    remoteAddress,
-  });
-}
+  options?: { headers?: Record<string, string> },
+) => makeRequest("/api/auth/login", "POST", payload, options);
+
+const postRegister = (
+  payload: Record<string, string>,
+  options?: { headers?: Record<string, string> },
+) => makeRequest("/api/auth/register", "POST", payload, options);
 
 describe("Auth routes", () => {
   it("Login verified user", async () => {
-    const response = await getIntegrationApp().inject({
-      method: "POST",
-      url: "/api/auth/login",
-      payload: {
+    const response = await postLogin(
+      {
         email: TEST_ACCOUNTS.verified.email,
         password: TEST_ACCOUNTS.verified.password,
       },
-      headers:{
-        "Content-Type": "application/json"
-      }
-    });
+      { headers: { "Content-Type": "application/json" } },
+    );
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ message: "Login successful" });
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
@@ -137,13 +131,10 @@ describe("Auth routes", () => {
     );
   });
   it("Login with normalized email", async () => {
-    const response = await postLogin(
-      {
-        email: `  ${TEST_ACCOUNTS.verified.email.toUpperCase()}  `,
-        password: TEST_ACCOUNTS.verified.password,
-      },
-      "127.0.0.2",
-    );
+    const response = await postLogin({
+      email: `  ${TEST_ACCOUNTS.verified.email.toUpperCase()}  `,
+      password: TEST_ACCOUNTS.verified.password,
+    });
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ message: "Login successful" });
@@ -152,20 +143,14 @@ describe("Auth routes", () => {
     const sessionCountBefore = await getSessionCount(
       TEST_ACCOUNTS.verified.email,
     );
-    const unknownEmailResponse = await postLogin(
-      {
-        email: "unknown@example.test",
-        password: TEST_ACCOUNTS.verified.password,
-      },
-      "127.0.0.3",
-    );
-    const wrongPasswordResponse = await postLogin(
-      {
-        email: TEST_ACCOUNTS.verified.email,
-        password: "WrongPassword123!",
-      },
-      "127.0.0.3",
-    );
+    const unknownEmailResponse = await postLogin({
+      email: "unknown@example.test",
+      password: TEST_ACCOUNTS.verified.password,
+    });
+    const wrongPasswordResponse = await postLogin({
+      email: TEST_ACCOUNTS.verified.email,
+      password: "WrongPassword123!",
+    });
 
     expect(unknownEmailResponse.statusCode).toBe(401);
     expect(unknownEmailResponse.json()).toEqual({ error: "Invalid credentials" });
@@ -184,17 +169,14 @@ describe("Auth routes", () => {
         email: "not-an-email",
         password: TEST_ACCOUNTS.verified.password,
       },
-      "127.0.0.4",
     ],
     [
       "missing email",
       { password: TEST_ACCOUNTS.verified.password },
-      "127.0.0.5",
     ],
     [
       "short password",
       { email: TEST_ACCOUNTS.verified.email, password: "short" },
-      "127.0.0.6",
     ],
     [
       "long password",
@@ -202,13 +184,12 @@ describe("Auth routes", () => {
         email: TEST_ACCOUNTS.verified.email,
         password: "x".repeat(33),
       },
-      "127.0.0.7",
     ],
-  ])("Rejects login with %s", async (_case, payload, remoteAddress) => {
+  ])("Rejects login with %s", async (_case, payload) => {
     const sessionCountBefore = await getSessionCount(
       TEST_ACCOUNTS.verified.email,
     );
-    const response = await postLogin(payload, remoteAddress);
+    const response = await postLogin(payload);
 
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({ error: "Invalid request body" });
@@ -218,16 +199,9 @@ describe("Auth routes", () => {
     );
   });
   it("Login unverified user", async () => {
-    const response = await getIntegrationApp().inject({
-      method: "POST",
-      url: "/api/auth/login",
-      payload: {
-        email: TEST_ACCOUNTS.unverified.email,
-        password: TEST_ACCOUNTS.unverified.password,
-      },
-      headers:{
-        "Content-Type": "application/json"
-      }
+    const response = await postLogin({
+      email: TEST_ACCOUNTS.unverified.email,
+      password: TEST_ACCOUNTS.unverified.password,
     });
 
     expect(response.statusCode).toBe(403);
@@ -238,16 +212,9 @@ describe("Auth routes", () => {
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
   });
   it("Login banned user", async () => {
-    const response = await getIntegrationApp().inject({
-      method: "POST",
-      url: "/api/auth/login",
-      payload: {
-        email: TEST_ACCOUNTS.banned.email,
-        password: TEST_ACCOUNTS.banned.password,
-      },
-      headers:{
-        "Content-Type": "application/json"
-      }
+    const response = await postLogin({
+      email: TEST_ACCOUNTS.banned.email,
+      password: TEST_ACCOUNTS.banned.password,
     });
 
     expect(response.statusCode).toBe(403);

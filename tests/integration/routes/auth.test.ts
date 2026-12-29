@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { env } from "@/config/env.js";
@@ -192,19 +193,524 @@ const postRegister = (
     headers: { ...JSON_HEADERS, ...options?.headers },
   });
 
+const postRefresh = (cookie: string) =>
+  makeRequest("/api/auth/refresh", "POST", undefined, {
+    headers: { cookie },
+  });
+
+function expectInvalidRefresh(
+  response: Awaited<ReturnType<typeof postRefresh>>,
+): void {
+  expect(response.statusCode).toBe(401);
+  expect(response.json()).toEqual({ error: "Invalid or expired session" });
+  expect(response.headers["cache-control"]).toBe("no-store");
+  expect(response.cookies).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "refresh_token", value: "" }),
+      expect.objectContaining({ name: "access_token", value: "" }),
+      expect.objectContaining({ name: "session_id", value: "" }),
+    ]),
+  );
+}
+
 describe("Auth routes", () => {
   const dynamicEmails: string[] = [];
+  const refreshSessionIds: string[] = [];
+
+  async function createRefreshSession(options: {
+    refreshToken?: string;
+    userEmail?: string;
+    createdAt?: Date;
+    expiresAt?: Date;
+    revoked?: boolean;
+  } = {}): Promise<{
+    sessionId: string;
+    userId: string;
+    refreshToken: string;
+    expiresAt: Date;
+  }> {
+    const sessionId = randomUUID();
+    const refreshToken = options.refreshToken ?? "a".repeat(64);
+    refreshSessionIds.push(sessionId);
+
+    const result = await requirePool().query<{
+      user_id: string;
+      expires_at: Date;
+    }>(
+      `INSERT INTO sessions (
+         sid, user_id, refresh_token_hash, created_at, expires_at, revoked_at
+       )
+       SELECT $1, id, $3,
+              COALESCE($4::timestamptz, NOW()),
+              COALESCE($5::timestamptz, NOW() + INTERVAL '7 days'),
+              $6
+       FROM users
+       WHERE email = $2
+       RETURNING user_id, expires_at`,
+      [
+        sessionId,
+        options.userEmail ?? TEST_ACCOUNTS.verified.email,
+        hashToken(refreshToken),
+        options.createdAt ?? null,
+        options.expiresAt ?? null,
+        options.revoked ? new Date() : null,
+      ],
+    );
+    const session = result.rows[0];
+    if (!session) {
+      throw new Error("Verified test account was not found.");
+    }
+
+    return {
+      sessionId,
+      userId: session.user_id,
+      refreshToken,
+      expiresAt: session.expires_at,
+    };
+  }
+
+  async function installRefreshSessionMutation(
+    sessionId: string,
+    mutation: "delete" | "revoke" | "expire",
+  ): Promise<() => Promise<void>> {
+    const pool = requirePool();
+    const suffix = sessionId.replaceAll("-", "");
+    const triggerName = `mutate_refresh_session_${suffix}`;
+    const functionName = `mutate_refresh_session_fn_${suffix}`;
+    const mutationSql = {
+      delete: "DELETE FROM sessions WHERE sid = NEW.sid;",
+      revoke:
+        "UPDATE sessions SET revoked_at = clock_timestamp() WHERE sid = NEW.sid;",
+      expire: `UPDATE sessions
+               SET created_at = clock_timestamp() - INTERVAL '1 day',
+                   expires_at = clock_timestamp() - INTERVAL '1 second'
+               WHERE sid = NEW.sid;`,
+    }[mutation];
+
+    await pool.query(`
+      CREATE FUNCTION ${functionName}() RETURNS trigger
+      LANGUAGE plpgsql
+      AS $body$
+      BEGIN
+        IF NEW.sid = '${sessionId}'::uuid THEN
+          ${mutationSql}
+        END IF;
+        RETURN NEW;
+      END;
+      $body$
+    `);
+    try {
+      await pool.query(`
+        CREATE TRIGGER ${triggerName}
+        AFTER INSERT ON session_refresh_token_history
+        FOR EACH ROW EXECUTE FUNCTION ${functionName}()
+      `);
+    } catch (error) {
+      await pool.query(`DROP FUNCTION IF EXISTS ${functionName}()`);
+      throw error;
+    }
+
+    return async () => {
+      await pool.query(
+        `DROP TRIGGER IF EXISTS ${triggerName} ON session_refresh_token_history`,
+      );
+      await pool.query(`DROP FUNCTION IF EXISTS ${functionName}()`);
+    };
+  }
 
   beforeEach(async () => {
     await cleanupTestArtifacts([TEST_ACCOUNTS.registerNew.email]);
   });
 
   afterEach(async () => {
+    for (const sessionId of refreshSessionIds) {
+      await requirePool().query("DELETE FROM sessions WHERE sid = $1", [
+        sessionId,
+      ]);
+    }
+    refreshSessionIds.length = 0;
     await cleanupTestArtifacts([
       TEST_ACCOUNTS.registerNew.email,
       ...dynamicEmails,
     ]);
     dynamicEmails.length = 0;
+  });
+
+  describe("POST /api/auth/refresh", () => {
+    it("supports sequential token rotations and rejects reuse of a consumed token", async () => {
+      const pool = requirePool();
+      const session = await createRefreshSession();
+      const consumedTokens: string[] = [];
+      let refreshToken = session.refreshToken;
+
+      for (let rotation = 0; rotation < 3; rotation += 1) {
+        const response = await postRefresh(
+          `refresh_token=${refreshToken}; session_id=${session.sessionId}`,
+        );
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ message: "Session refreshed" });
+        expect(response.headers["cache-control"]).toBe("no-store");
+        const refreshCookie = response.cookies.find(
+          (item) => item.name === "refresh_token",
+        )!;
+        const accessCookie = response.cookies.find(
+          (item) => item.name === "access_token",
+        )!;
+        expect(refreshCookie).toMatchObject({
+          path: "/",
+          httpOnly: true,
+          secure: true,
+          sameSite: "Strict",
+          expires: expect.any(Date),
+        });
+        expect(accessCookie).toMatchObject({
+          path: "/",
+          httpOnly: true,
+          secure: true,
+          sameSite: "Strict",
+          expires: expect.any(Date),
+        });
+        if (!(refreshCookie.expires instanceof Date)) {
+          throw new Error("Refresh cookie expiration was not set.");
+        }
+        if (!(accessCookie.expires instanceof Date)) {
+          throw new Error("Access cookie expiration was not set.");
+        }
+        expect(
+          Math.abs(refreshCookie.expires.getTime() - session.expiresAt.getTime()),
+        ).toBeLessThan(1000);
+        expect(refreshCookie.value).toMatch(/^[a-f\d]{64}$/i);
+        expect(refreshCookie.value).not.toBe(refreshToken);
+        expect(accessCookie.expires.getTime()).toBeGreaterThan(Date.now());
+
+        const accessPayload = verifyJwt<{
+          sub: string;
+          sid: string;
+          iat: number;
+          exp: number;
+        }>(accessCookie.value);
+        expect(accessPayload).not.toBeNull();
+        if (!accessPayload) {
+          throw new Error("Refreshed access token could not be verified.");
+        }
+        expect(accessPayload).toMatchObject({
+          sub: session.userId,
+          sid: session.sessionId,
+        });
+        expect(accessPayload.exp - accessPayload.iat).toBe(5 * 60);
+        expect(accessPayload.exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
+        expect(
+          Math.abs(accessCookie.expires.getTime() - accessPayload.exp * 1000),
+        ).toBeLessThan(1500);
+
+        consumedTokens.push(refreshToken);
+        refreshToken = refreshCookie.value;
+      }
+
+      const persistedSession = await pool.query<{
+        refresh_token_hash: string;
+      }>("SELECT refresh_token_hash FROM sessions WHERE sid = $1", [
+        session.sessionId,
+      ]);
+      expect(persistedSession.rows[0]?.refresh_token_hash).toBe(
+        hashToken(refreshToken),
+      );
+
+      const consumedTokenRows = await pool.query<{ refresh_token_hash: string }>(
+        `SELECT refresh_token_hash
+         FROM session_refresh_token_history
+         WHERE sid = $1`,
+        [session.sessionId],
+      );
+      expect(consumedTokenRows.rows).toHaveLength(3);
+      expect(consumedTokenRows.rows).toEqual(
+        expect.arrayContaining(
+          consumedTokens.map((token) => ({
+            refresh_token_hash: hashToken(token),
+          })),
+        ),
+      );
+
+      const retry = await postRefresh(
+        `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+      );
+      expect(retry.statusCode).toBe(409);
+      expect(retry.json()).toEqual({
+        error: "Refresh recently completed; retry with the updated cookies",
+      });
+    });
+
+    it.each([
+      ["missing refresh token", () => `session_id=${randomUUID()}`],
+      ["missing session ID", () => `refresh_token=${"a".repeat(64)}`],
+      [
+        "empty refresh token",
+        () => `refresh_token=; session_id=${randomUUID()}`,
+      ],
+      [
+        "empty session ID",
+        () => `refresh_token=${"a".repeat(64)}; session_id=`,
+      ],
+      [
+        "whitespace-only refresh token",
+        () => `refresh_token=%20%20; session_id=${randomUUID()}`,
+      ],
+      [
+        "malformed refresh token",
+        () => `refresh_token=not-a-refresh-token; session_id=${randomUUID()}`,
+      ],
+    ])("rejects %s and clears auth cookies", async (_case, makeCookie) => {
+      const response = await postRefresh(makeCookie());
+      expectInvalidRefresh(response);
+    });
+
+    it("rejects a session belonging to a deleted user", async () => {
+      const pool = requirePool();
+      const unique = randomUUID().replaceAll("-", "");
+      const email = `refresh_deleted_${unique}@example.test`;
+      const username = `refresh_deleted_${unique}`;
+      dynamicEmails.push(email);
+      const insertedUser = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, email, password_hash, status)
+         VALUES ($1, $2, 'unused-test-hash', 'verified')
+         RETURNING id`,
+        [username, email],
+      );
+      const user = insertedUser.rows[0];
+      if (!user) {
+        throw new Error("Could not create deleted-user test account.");
+      }
+
+      const session = await createRefreshSession({ userEmail: email });
+      await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
+
+      const response = await postRefresh(
+        `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+      );
+      expectInvalidRefresh(response);
+    });
+
+    it.each([
+      ["unverified", TEST_ACCOUNTS.unverified.email],
+      ["banned", TEST_ACCOUNTS.banned.email],
+    ])("rejects a %s user account", async (_status, email) => {
+      const session = await createRefreshSession({ userEmail: email });
+      const response = await postRefresh(
+        `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+      );
+      expectInvalidRefresh(response);
+    });
+
+    it("rejects a valid token with an unknown session ID", async () => {
+      const response = await postRefresh(
+        `refresh_token=${"a".repeat(64)}; session_id=${randomUUID()}`,
+      );
+      expectInvalidRefresh(response);
+    });
+
+    it("rejects a refresh token whose hash does not match the session", async () => {
+      const session = await createRefreshSession();
+      const response = await postRefresh(
+        `refresh_token=${"b".repeat(64)}; session_id=${session.sessionId}`,
+      );
+      expectInvalidRefresh(response);
+
+      const persistedSession = await requirePool().query<{
+        refresh_token_hash: string;
+        revoked_at: Date | null;
+      }>("SELECT refresh_token_hash, revoked_at FROM sessions WHERE sid = $1", [
+        session.sessionId,
+      ]);
+      expect(persistedSession.rows[0]).toEqual({
+        refresh_token_hash: hashToken(session.refreshToken),
+        revoked_at: null,
+      });
+    });
+
+    it("rejects an expired session", async () => {
+      const now = Date.now();
+      const session = await createRefreshSession({
+        createdAt: new Date(now - 2 * 24 * 60 * 60 * 1000),
+        expiresAt: new Date(now - 24 * 60 * 60 * 1000),
+      });
+
+      const response = await postRefresh(
+        `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+      );
+      expectInvalidRefresh(response);
+    });
+
+    it("rejects a revoked session", async () => {
+      const session = await createRefreshSession({ revoked: true });
+
+      const response = await postRefresh(
+        `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+      );
+      expectInvalidRefresh(response);
+    });
+
+    it("serializes simultaneous refresh requests so only one rotates the token", async () => {
+      const session = await createRefreshSession();
+      const cookie = `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`;
+      const responses = await Promise.all([
+        postRefresh(cookie),
+        postRefresh(cookie),
+      ]);
+
+      expect(responses.map((response) => response.statusCode).sort()).toEqual([
+        200, 409,
+      ]);
+      const successfulResponse = responses.find(
+        (response) => response.statusCode === 200,
+      )!;
+      const rotatedToken = successfulResponse.cookies.find(
+        (item) => item.name === "refresh_token",
+      )!.value;
+      const persistedSession = await requirePool().query<{
+        refresh_token_hash: string;
+      }>("SELECT refresh_token_hash FROM sessions WHERE sid = $1", [
+        session.sessionId,
+      ]);
+      expect(persistedSession.rows[0]?.refresh_token_hash).toBe(
+        hashToken(rotatedToken),
+      );
+    });
+
+    it("rolls back the refresh transaction if token history insertion fails", async () => {
+      const pool = requirePool();
+      const session = await createRefreshSession();
+      const conflictingSession = await createRefreshSession({
+        refreshToken: "b".repeat(64),
+      });
+      const originalHash = hashToken(session.refreshToken);
+
+      await pool.query(
+        `INSERT INTO session_refresh_token_history (refresh_token_hash, sid)
+         VALUES ($1, $2)`,
+        [originalHash, conflictingSession.sessionId],
+      );
+
+      const failedRefresh = await postRefresh(
+        `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+      );
+      expect(failedRefresh.statusCode).toBe(500);
+
+      const unchangedSession = await pool.query<{
+        refresh_token_hash: string;
+      }>("SELECT refresh_token_hash FROM sessions WHERE sid = $1", [
+        session.sessionId,
+      ]);
+      expect(unchangedSession.rows[0]?.refresh_token_hash).toBe(originalHash);
+      const conflictingHistory = await pool.query<{ sid: string }>(
+        "SELECT sid FROM session_refresh_token_history WHERE refresh_token_hash = $1",
+        [originalHash],
+      );
+      expect(conflictingHistory.rows).toEqual([
+        { sid: conflictingSession.sessionId },
+      ]);
+
+      await pool.query(
+        "DELETE FROM session_refresh_token_history WHERE refresh_token_hash = $1",
+        [originalHash],
+      );
+      const retriedRefresh = await postRefresh(
+        `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+      );
+      expect(retriedRefresh.statusCode).toBe(200);
+    });
+
+    it("rolls back when the session is deleted during refresh", async () => {
+      const pool = requirePool();
+      const session = await createRefreshSession();
+      const removeMutation = await installRefreshSessionMutation(
+        session.sessionId,
+        "delete",
+      );
+
+      try {
+        const response = await postRefresh(
+          `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+        );
+        expectInvalidRefresh(response);
+
+        const restoredSession = await pool.query<{
+          refresh_token_hash: string;
+        }>("SELECT refresh_token_hash FROM sessions WHERE sid = $1", [
+          session.sessionId,
+        ]);
+        expect(restoredSession.rows[0]?.refresh_token_hash).toBe(
+          hashToken(session.refreshToken),
+        );
+        const rolledBackHistory = await pool.query(
+          "SELECT 1 FROM session_refresh_token_history WHERE sid = $1",
+          [session.sessionId],
+        );
+        expect(rolledBackHistory.rows).toHaveLength(0);
+      } finally {
+        await removeMutation();
+      }
+    });
+
+    it("rejects a session revoked during refresh", async () => {
+      const session = await createRefreshSession();
+      const removeMutation = await installRefreshSessionMutation(
+        session.sessionId,
+        "revoke",
+      );
+
+      try {
+        const response = await postRefresh(
+          `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+        );
+        expectInvalidRefresh(response);
+
+        const persistedSession = await requirePool().query<{
+          refresh_token_hash: string;
+          revoked_at: Date | null;
+        }>(
+          "SELECT refresh_token_hash, revoked_at FROM sessions WHERE sid = $1",
+          [session.sessionId],
+        );
+        expect(persistedSession.rows[0]).toEqual({
+          refresh_token_hash: hashToken(session.refreshToken),
+          revoked_at: null,
+        });
+      } finally {
+        await removeMutation();
+      }
+    });
+
+    it("rejects a session that expires during refresh", async () => {
+      const session = await createRefreshSession();
+      const removeMutation = await installRefreshSessionMutation(
+        session.sessionId,
+        "expire",
+      );
+
+      try {
+        const response = await postRefresh(
+          `refresh_token=${session.refreshToken}; session_id=${session.sessionId}`,
+        );
+        expectInvalidRefresh(response);
+
+        const persistedSession = await requirePool().query<{
+          refresh_token_hash: string;
+          expires_at: Date;
+        }>(
+          "SELECT refresh_token_hash, expires_at FROM sessions WHERE sid = $1",
+          [session.sessionId],
+        );
+        expect(persistedSession.rows[0]?.refresh_token_hash).toBe(
+          hashToken(session.refreshToken),
+        );
+        expect(persistedSession.rows[0]?.expires_at.getTime()).toBeGreaterThan(
+          Date.now(),
+        );
+      } finally {
+        await removeMutation();
+      }
+    });
   });
 
   describe("POST /api/auth/login", () => {

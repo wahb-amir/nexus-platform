@@ -116,11 +116,16 @@ const refreshRouter: FastifyPluginAsync = async (fastify) => {
       const updateResult = await client.query(
         `UPDATE sessions
          SET refresh_token_hash = $1, last_used_at = NOW()
-         WHERE sid = $2 AND refresh_token_hash = $3 AND revoked_at IS NULL`,
+         WHERE sid = $2
+           AND refresh_token_hash = $3
+           AND revoked_at IS NULL
+           AND expires_at > clock_timestamp()`,
         [refreshTokenHash, cookies.data.session_id, presentedTokenHash],
       );
       if (updateResult.rowCount !== 1) {
-        throw new Error("Session changed during refresh");
+        await client.query("ROLLBACK");
+        clearAuthCookies(reply);
+        return reply.code(401).send({ error: "Invalid or expired session" });
       }
       await client.query("COMMIT");
 

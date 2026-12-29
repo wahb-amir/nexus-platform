@@ -43,6 +43,25 @@ const verifyOtpRouter: FastifyPluginAsync = async (fastify) => {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
+        const ownerResult = await client.query<{ user_id: string }>(
+          `SELECT user_id
+           FROM email_verification_otps
+           WHERE challenge_id = $1`,
+          [challengeId],
+        );
+
+        if (ownerResult.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return reply.code(400).send({
+            error: "Invalid or expired verification challenge",
+          });
+        }
+
+        await client.query(
+          "SELECT id FROM users WHERE id = $1 FOR UPDATE",
+          [ownerResult.rows[0]!.user_id],
+        );
+
         const result = await client.query(
           `SELECT user_id, otp_hash,attempts,max_attempts
 FROM email_verification_otps

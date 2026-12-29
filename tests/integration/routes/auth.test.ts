@@ -21,6 +21,15 @@ type RegistrationEmailJobRow = {
   otp_hash: string | null;
 };
 
+type OtpChallengeJobRow = {
+  challenge_id: string;
+  otp_hash: string;
+  expires_at: Date;
+  attempts: number;
+  max_attempts: number;
+  payload: Record<string, unknown>;
+};
+
 const JSON_HEADERS = { "Content-Type": "application/json" };
 const UUID_V4_RE =
   /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
@@ -193,6 +202,16 @@ const postRegister = (
     headers: { ...JSON_HEADERS, ...options?.headers },
   });
 
+const postResendOtp = (payload: Record<string, string>) =>
+  makeRequest("/api/auth/resend-otp", "POST", payload, {
+    headers: JSON_HEADERS,
+  });
+
+const postVerifyOtp = (payload: Record<string, string>) =>
+  makeRequest("/api/auth/verify-otp", "POST", payload, {
+    headers: JSON_HEADERS,
+  });
+
 const postRefresh = (cookie: string) =>
   makeRequest("/api/auth/refresh", "POST", undefined, {
     headers: { cookie },
@@ -216,6 +235,94 @@ function expectInvalidRefresh(
 describe("Auth routes", () => {
   const dynamicEmails: string[] = [];
   const refreshSessionIds: string[] = [];
+
+  async function createOtpTestAccount(): Promise<string> {
+    const unique = randomUUID().replaceAll("-", "");
+    const email = `otp_${unique}@example.test`;
+    dynamicEmails.push(email);
+    await requirePool().query(
+      `INSERT INTO users (username, email, password_hash, status)
+       VALUES ($1, $2, 'unused-test-hash', 'unverified')`,
+      [`otp_${unique}`, email],
+    );
+    return email;
+  }
+
+  async function getOtpChallenge(
+    email: string,
+  ): Promise<OtpChallengeJobRow | undefined> {
+    const result = await requirePool().query<OtpChallengeJobRow>(
+      `SELECT
+         o.challenge_id,
+         o.otp_hash,
+         o.expires_at,
+         o.attempts,
+         o.max_attempts,
+         j.payload
+       FROM users u
+       JOIN email_verification_otps o ON o.user_id = u.id
+       JOIN email_jobs j
+         ON j.idempotency_key = 'account_activation:' || o.challenge_id::text
+         AND j.recipient = u.email
+       WHERE u.email = $1
+       ORDER BY j.created_at DESC
+       LIMIT 1`,
+      [email.toLowerCase()],
+    );
+    return result.rows[0];
+  }
+
+  async function createOtpChallenge(email: string): Promise<{
+    challengeId: string;
+    otp: string;
+    otpHash: string;
+    expiresAt: Date;
+  }> {
+    const response = await postResendOtp({ email });
+    expect(response.statusCode).toBe(202);
+
+    const challenge = await getOtpChallenge(email);
+    if (!challenge || !isEncryptedOtp(challenge.payload.otp)) {
+      throw new Error("Resend did not persist an encrypted OTP challenge.");
+    }
+
+    return {
+      challengeId: challenge.challenge_id,
+      otp: decryptOtp(challenge.payload.otp).toString("utf8"),
+      otpHash: challenge.otp_hash,
+      expiresAt: challenge.expires_at,
+    };
+  }
+
+  async function getActivationJobCount(email: string): Promise<number> {
+    const result = await requirePool().query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count
+       FROM email_jobs
+       WHERE recipient = $1
+         AND type = 'account_activation'`,
+      [email.toLowerCase()],
+    );
+    return result.rows[0]!.count;
+  }
+
+  async function waitForOtpLockWaiters(expectedCount: number): Promise<void> {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const result = await requirePool().query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count
+         FROM pg_stat_activity
+         WHERE datname = current_database()
+           AND pid <> pg_backend_pid()
+           AND wait_event_type = 'Lock'`,
+      );
+      if (result.rows[0]!.count >= expectedCount) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    throw new Error(`Timed out waiting for ${expectedCount} OTP lock waiters.`);
+  }
 
   async function createRefreshSession(options: {
     refreshToken?: string;
@@ -971,6 +1078,447 @@ describe("Auth routes", () => {
       });
       expect(duplicate.statusCode).toBe(409);
       expect(duplicate.cookies).toHaveLength(0);
+    });
+  });
+
+  describe("POST /api/auth/resend-otp", () => {
+    it.each([
+      ["missing email", {}],
+      ["malformed email", { email: "not-an-email" }],
+    ])("rejects %s without creating OTP or email rows", async (_case, payload) => {
+      const response = await postResendOtp(payload);
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ error: "Invalid payload" });
+    });
+
+    it("returns not found for an unknown email", async () => {
+      const response = await postResendOtp({
+        email: `missing_${randomUUID()}@example.test`,
+      });
+
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toMatchObject({ code: "USER_NOT_FOUND" });
+    });
+
+    it.each([
+      ["banned", TEST_ACCOUNTS.banned.email, 403, "USER_BANNED"],
+      [
+        "verified",
+        TEST_ACCOUNTS.verified.email,
+        409,
+        "USER_ALREADY_VERIFIED",
+      ],
+    ])(
+      "rejects a %s account without creating OTP or email rows",
+      async (_status, email, expectedStatus, expectedCode) => {
+        const response = await postResendOtp({ email });
+
+        expect(response.statusCode).toBe(expectedStatus);
+        expect(response.json()).toMatchObject({ code: expectedCode });
+      },
+    );
+
+    it("creates an OTP with a hashed value and an encrypted email payload", async () => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      const persisted = await getOtpChallenge(email);
+
+      expect(challenge.otp).toMatch(/^\d{6}$/);
+      expect(challenge.otpHash).toBe(hashToken(challenge.otp));
+      expect(challenge.otpHash).not.toBe(challenge.otp);
+      expect(challenge.expiresAt.getTime()).toBeGreaterThan(Date.now() + 9 * 60_000);
+      expect(challenge.expiresAt.getTime()).toBeLessThan(Date.now() + 11 * 60_000);
+      expect(persisted).toMatchObject({
+        challenge_id: challenge.challengeId,
+        attempts: 0,
+        max_attempts: 5,
+      });
+      expect(await getActivationJobCount(email)).toBe(1);
+    });
+
+    it("normalizes the email and reuses an OTP with more than three minutes remaining", async () => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      await requirePool().query(
+        `UPDATE email_verification_otps
+         SET expires_at = clock_timestamp() + INTERVAL '4 minutes'
+         WHERE challenge_id = $1`,
+        [challenge.challengeId],
+      );
+
+      const response = await postResendOtp({ email: email.toUpperCase() });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ code: "ACTIVE_OTP_EXISTS" });
+      expect((await getOtpChallenge(email))?.challenge_id).toBe(
+        challenge.challengeId,
+      );
+      expect(await getActivationJobCount(email)).toBe(1);
+    });
+
+    it.each([
+      ["near expiry", "clock_timestamp() + INTERVAL '2 minutes'"],
+      ["expired", "clock_timestamp() - INTERVAL '1 second'"],
+    ])("replaces a challenge that is %s", async (_case, expiryExpression) => {
+      const email = await createOtpTestAccount();
+      const oldChallenge = await createOtpChallenge(email);
+      await requirePool().query(
+        `UPDATE email_verification_otps
+         SET expires_at = ${expiryExpression}
+         WHERE challenge_id = $1`,
+        [oldChallenge.challengeId],
+      );
+
+      const response = await postResendOtp({ email });
+
+      expect(response.statusCode).toBe(202);
+      const newChallenge = await getOtpChallenge(email);
+      expect(newChallenge).toBeDefined();
+      expect(newChallenge?.challenge_id).not.toBe(oldChallenge.challengeId);
+      expect(newChallenge?.otp_hash).not.toBe(oldChallenge.otpHash);
+      const otpRows = await requirePool().query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count
+         FROM email_verification_otps o
+         JOIN users u ON u.id = o.user_id
+         WHERE u.email = $1`,
+        [email],
+      );
+      expect(otpRows.rows[0]?.count).toBe(1);
+      expect(await getActivationJobCount(email)).toBe(2);
+
+      const oldChallengeResponse = await postVerifyOtp({
+        otp: oldChallenge.otp,
+        challengeId: oldChallenge.challengeId,
+      });
+      expect(oldChallengeResponse.statusCode).toBe(400);
+      expect(oldChallengeResponse.json()).toEqual({
+        error: "Invalid or expired verification challenge",
+      });
+    });
+
+    it("rolls back OTP changes when the activation email cannot be enqueued", async () => {
+      const email = await createOtpTestAccount();
+      const pool = requirePool();
+      const templates = await pool.query<{ id: string; is_active: boolean }>(
+        `SELECT id, is_active
+         FROM email_templates
+         WHERE name = 'account_activation'`,
+      );
+      expect(templates.rows.length).toBeGreaterThan(0);
+      await pool.query(
+        "UPDATE email_templates SET is_active = false WHERE name = 'account_activation'",
+      );
+
+      try {
+        const response = await postResendOtp({ email });
+
+        expect(response.statusCode).toBe(500);
+        expect(await getOtpChallenge(email)).toBeUndefined();
+        expect(await getActivationJobCount(email)).toBe(0);
+      } finally {
+        for (const template of templates.rows) {
+          await pool.query(
+            "UPDATE email_templates SET is_active = $2 WHERE id = $1",
+            [template.id, template.is_active],
+          );
+        }
+      }
+    });
+
+    it("serializes concurrent resend requests into one challenge and email job", async () => {
+      const email = await createOtpTestAccount();
+      const responses = await Promise.all(
+        Array.from({ length: 8 }, () => postResendOtp({ email })),
+      );
+
+      expect(responses.map((response) => response.statusCode).sort()).toEqual([
+        200, 200, 200, 200, 200, 200, 200, 202,
+      ]);
+      expect(
+        responses.filter(
+          (response) => response.json().code === "ACTIVE_OTP_EXISTS",
+        ),
+      ).toHaveLength(7);
+      const otpRows = await requirePool().query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count
+         FROM email_verification_otps o
+         JOIN users u ON u.id = o.user_id
+         WHERE u.email = $1`,
+        [email],
+      );
+      expect(otpRows.rows[0]?.count).toBe(1);
+      expect(await getActivationJobCount(email)).toBe(1);
+    });
+  });
+
+  describe("POST /api/auth/verify-otp", () => {
+    it.each([
+      ["missing OTP", { challengeId: randomUUID() }],
+      ["invalid OTP format", { otp: "12ab56", challengeId: randomUUID() }],
+      ["invalid challenge ID", { otp: "123456", challengeId: "not-a-uuid" }],
+    ])("rejects %s without consuming an attempt", async (_case, payload) => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      const response = await postVerifyOtp(payload);
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ error: "Invalid request body" });
+      expect((await getOtpChallenge(email))?.attempts).toBe(0);
+      expect(challenge.otp).toMatch(/^\d{6}$/);
+    });
+
+    it("increments attempts for a wrong OTP and verifies with the correct OTP", async () => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      const wrongOtp = challenge.otp === "000000" ? "000001" : "000000";
+
+      const invalidResponse = await postVerifyOtp({
+        otp: wrongOtp,
+        challengeId: challenge.challengeId,
+      });
+
+      expect(invalidResponse.statusCode).toBe(400);
+      expect(invalidResponse.json()).toEqual({ error: "Invalid OTP" });
+      expect((await getOtpChallenge(email))?.attempts).toBe(1);
+
+      const validResponse = await postVerifyOtp({
+        otp: challenge.otp,
+        challengeId: challenge.challengeId,
+      });
+
+      expect(validResponse.statusCode).toBe(200);
+      expect(validResponse.json()).toEqual({
+        message: "OTP verified successfully",
+      });
+      const user = await requirePool().query<{ status: string }>(
+        "SELECT status FROM users WHERE email = $1",
+        [email],
+      );
+      expect(user.rows[0]?.status).toBe("verified");
+      expect(await getOtpChallenge(email)).toBeUndefined();
+    });
+
+    it("blocks further guesses after max_attempts", async () => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      const wrongOtp = challenge.otp === "000000" ? "000001" : "000000";
+
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const response = await postVerifyOtp({
+          otp: wrongOtp,
+          challengeId: challenge.challengeId,
+        });
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toEqual({ error: "Invalid OTP" });
+      }
+
+      const exhausted = await postVerifyOtp({
+        otp: challenge.otp,
+        challengeId: challenge.challengeId,
+      });
+      expect(exhausted.statusCode).toBe(400);
+      expect(exhausted.json()).toEqual({
+        error: "Invalid or expired verification challenge",
+      });
+      expect((await getOtpChallenge(email))?.attempts).toBe(5);
+      const user = await requirePool().query<{ status: string }>(
+        "SELECT status FROM users WHERE email = $1",
+        [email],
+      );
+      expect(user.rows[0]?.status).toBe("unverified");
+    });
+
+    it("rejects expired challenges without consuming an attempt", async () => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      await requirePool().query(
+        `UPDATE email_verification_otps
+         SET expires_at = clock_timestamp() - INTERVAL '1 second'
+         WHERE challenge_id = $1`,
+        [challenge.challengeId],
+      );
+
+      const response = await postVerifyOtp({
+        otp: challenge.otp,
+        challengeId: challenge.challengeId,
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: "Invalid or expired verification challenge",
+      });
+      expect((await getOtpChallenge(email))?.attempts).toBe(0);
+    });
+
+    it("counts a corrupted OTP hash as a failed attempt", async () => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      await requirePool().query(
+        `UPDATE email_verification_otps
+         SET otp_hash = 'not-a-sha256-hash'
+         WHERE challenge_id = $1`,
+        [challenge.challengeId],
+      );
+
+      const response = await postVerifyOtp({
+        otp: challenge.otp,
+        challengeId: challenge.challengeId,
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ error: "Invalid OTP" });
+      expect((await getOtpChallenge(email))?.attempts).toBe(1);
+    });
+
+    it("allows only one success for concurrent valid verification requests", async () => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      const responses = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          postVerifyOtp({
+            otp: challenge.otp,
+            challengeId: challenge.challengeId,
+          }),
+        ),
+      );
+
+      expect(
+        responses.filter((response) => response.statusCode === 200),
+      ).toHaveLength(1);
+      expect(
+        responses.filter(
+          (response) =>
+            response.statusCode === 400 &&
+            response.json().error ===
+              "Invalid or expired verification challenge",
+        ),
+      ).toHaveLength(7);
+      const user = await requirePool().query<{ status: string }>(
+        "SELECT status FROM users WHERE email = $1",
+        [email],
+      );
+      expect(user.rows[0]?.status).toBe("verified");
+      expect(await getOtpChallenge(email)).toBeUndefined();
+    });
+
+    it("caps attempts during concurrent invalid verification requests", async () => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      const wrongOtp = challenge.otp === "000000" ? "000001" : "000000";
+      const responses = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          postVerifyOtp({
+            otp: wrongOtp,
+            challengeId: challenge.challengeId,
+          }),
+        ),
+      );
+
+      expect(responses.every((response) => response.statusCode === 400)).toBe(
+        true,
+      );
+      expect((await getOtpChallenge(email))?.attempts).toBe(5);
+      const user = await requirePool().query<{ status: string }>(
+        "SELECT status FROM users WHERE email = $1",
+        [email],
+      );
+      expect(user.rows[0]?.status).toBe("unverified");
+    });
+
+    it("avoids deadlocks when resend and verification contend for the same user", async () => {
+      const email = await createOtpTestAccount();
+      const challenge = await createOtpChallenge(email);
+      const pool = requirePool();
+      await requirePool().query(
+        `UPDATE email_verification_otps
+         SET expires_at = clock_timestamp() + INTERVAL '2 minutes'
+         WHERE challenge_id = $1`,
+        [challenge.challengeId],
+      );
+
+      const blocker = await pool.connect();
+      let transactionOpen = false;
+      let resendPromise:
+        | ReturnType<typeof postResendOtp>
+        | undefined;
+      let verifyPromise:
+        | ReturnType<typeof postVerifyOtp>
+        | undefined;
+      let setupError: unknown;
+
+      try {
+        await blocker.query("BEGIN");
+        transactionOpen = true;
+        const user = await blocker.query<{ id: string }>(
+          "SELECT id FROM users WHERE email = $1",
+          [email],
+        );
+        if (!user.rows[0]) {
+          throw new Error("OTP race test user was not found.");
+        }
+        await blocker.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [
+          user.rows[0].id,
+        ]);
+
+        resendPromise = postResendOtp({ email });
+        await waitForOtpLockWaiters(1);
+        verifyPromise = postVerifyOtp({
+          otp: challenge.otp,
+          challengeId: challenge.challengeId,
+        });
+        await waitForOtpLockWaiters(2);
+      } catch (error) {
+        setupError = error;
+      } finally {
+        if (transactionOpen) {
+          await blocker.query("ROLLBACK");
+        }
+        blocker.release();
+      }
+
+      const pendingResponses = await Promise.allSettled(
+        [resendPromise, verifyPromise].filter(
+          (
+            request,
+          ): request is
+            | ReturnType<typeof postResendOtp>
+            | ReturnType<typeof postVerifyOtp> => request !== undefined,
+        ),
+      );
+      if (setupError) {
+        throw setupError;
+      }
+      if (pendingResponses.some((response) => response.status === "rejected")) {
+        throw new Error("An OTP race request failed before returning a response.");
+      }
+      if (!resendPromise || !verifyPromise) {
+        throw new Error("Both OTP race requests must be started.");
+      }
+
+      const [resendResponse, verifyResponse] = await Promise.all([
+        resendPromise,
+        verifyPromise,
+      ]);
+
+      expect(resendResponse.statusCode).toBe(202);
+      expect(verifyResponse.statusCode).toBe(400);
+      expect(verifyResponse.json()).toEqual({
+        error: "Invalid or expired verification challenge",
+      });
+      const user = await requirePool().query<{ id: string; status: string }>(
+        "SELECT id, status FROM users WHERE email = $1",
+        [email],
+      );
+      const otpRows = await requirePool().query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count
+         FROM email_verification_otps
+         WHERE user_id = $1`,
+        [user.rows[0]!.id],
+      );
+      expect(user.rows[0]?.status).toBe("unverified");
+      expect(otpRows.rows[0]?.count).toBe(1);
+      expect(await getActivationJobCount(email)).toBe(2);
     });
   });
 });

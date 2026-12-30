@@ -10,7 +10,7 @@ export function buildApp() {
   const app = Fastify({
     logger:
       env.NODE_ENV === "test"
-        ? { level: "warn" }
+        ? { level: "fatal" }
         : env.NODE_ENV === "production"
           ? true
           : {

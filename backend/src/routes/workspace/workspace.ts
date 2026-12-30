@@ -9,8 +9,8 @@ import { env } from "@/config/env.js";
 function createWorkspaceSlug(workspaceName: string): string {
   return workspaceName
     .toLowerCase()
-    .replace(/\s+/g, "-")
-    .replace(/[^a-z0-9-]/g, "");
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 }
 
 interface CreateWorkSpacePayload {
@@ -48,10 +48,13 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
         return reply.code(401).send({ error: "Unauthorized" });
       }
       const slug = createWorkspaceSlug(workspaceName);
+      if (!slug) {
+        return reply.code(400).send({ error: "Invalid workspace name" });
+      }
       let client: PoolClient | null = null;
       try {
         client = await pool.connect();
-        client.query("BEGIN");
+        await client.query("BEGIN");
         const result = await client.query(
           `WITH admin_check AS (
                 SELECT 1
@@ -62,16 +65,30 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
             SELECT $2, $3, $4
             FROM admin_check
             RETURNING id`,
-          [userId, workspaceName, description || null, slug],
+          [userId, workspaceName, description ?? null, slug],
         );
         if (result.rows.length === 0) {
+          await client.query("ROLLBACK");
           return reply.code(403).send({ error: "Forbidden" });
         }
-        const addedOwner = await client.query("INSERT INTO workspace_members(");
 
         const workspaceId = result.rows[0].id;
+        await client.query(
+          `INSERT INTO workspace_members
+             (workspace_id, user_id, role, status, joined_at)
+           VALUES ($1, $2, 'owner', 'active', NOW())`,
+          [workspaceId, userId],
+        );
+        await client.query("COMMIT");
         return reply.code(201).send({ workspaceId });
       } catch (error) {
+        if (client) {
+          try {
+            await client.query("ROLLBACK");
+          } catch (rollbackError) {
+            request.log.error(rollbackError, "Transaction rollback failed");
+          }
+        }
         request.log.error(error);
         return reply.code(500).send({ error: "Internal server error" });
       } finally {
@@ -265,6 +282,12 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
   }>("/workspace/invitations", async (request, reply) => {
     const userId = request.user?.id;
 
+    if (!userId) {
+      return reply.code(401).send({
+        error: "Unauthorized",
+      });
+    }
+
     const parsedBody = z
       .object({
         action: z.enum(["accept", "reject"]),
@@ -325,8 +348,11 @@ const workspaceRouter: FastifyPluginAsync = async (fastify) => {
 
       const updated = await client.query(
         `UPDATE workspace_members
-     SET status = $3,
-         responded_at = NOW()
+     SET status = $3::varchar,
+         joined_at = CASE
+           WHEN $3::varchar = 'active' THEN NOW()
+           ELSE joined_at
+         END
      WHERE workspace_id = $1
        AND user_id = $2
      RETURNING workspace_id`,

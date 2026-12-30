@@ -80,5 +80,10 @@ export default defineConfig({
     minWorkers: 1,
     maxWorkers: 2,
     maxConcurrency: 2,
+    coverage: {
+      allowExternal: true,
+      include: ["**/backend/src/**/*.ts"],
+      reporter: ["text", "html", "json-summary"],
+    },
   },
 });

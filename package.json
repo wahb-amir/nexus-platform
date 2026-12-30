@@ -15,6 +15,7 @@
     "test": "pnpm --filter @nexus/tests test",
     "test:unit": "pnpm --filter @nexus/tests test:unit",
     "test:integration": "pnpm --filter @nexus/tests test:integration",
-    "test:e2e": "pnpm --filter @nexus/tests test:e2e"
+    "test:e2e": "pnpm --filter @nexus/tests test:e2e",
+    "test:coverage": "pnpm --filter @nexus/tests test:coverage"
   }
 }

@@ -3,7 +3,10 @@ import { decryptOtp } from "@/utils/encryption.js";
 import type { createEmailJobsRepository } from "./index.js";
 import { EmailDeliveryError, sendEmail } from "./resend.provider.js";
 
-type EmailJobStore = ReturnType<typeof createEmailJobsRepository>;
+type EmailJobStore = Pick<
+  ReturnType<typeof createEmailJobsRepository>,
+  "markEmailJobSent" | "retryEmailJob" | "failEmailJob"
+>;
 type EmailProcessingStage = "preparing" | "sending";
 
 const RETRYABLE_NETWORK_ERROR_CODES = new Set([

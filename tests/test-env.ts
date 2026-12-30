@@ -17,7 +17,7 @@ export const testEnv = {
   HOST: "127.0.0.1",
   DATABASE_URL: "postgres://test:test@localhost:5432/test",
   EMAIL_FROM: "test@example.com",
-  RESEND_API_KEY: "test-key",
+  RESEND_API_KEY: "re_test_key",
   APP_URL: "http://localhost:3000",
   OTP_ENCRYPTION_KEY_ID: "test-otp-key",
   JWT_SECRET: jwtPrivateKey.export({

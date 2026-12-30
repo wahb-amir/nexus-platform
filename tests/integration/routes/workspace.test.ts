@@ -163,6 +163,119 @@ describe("workspace route registration", () => {
     expect(missing.statusCode).toBe(404);
   });
 
+  it.each([
+    [{ name: "ab", type: "service" }],
+    [{ name: "x".repeat(101), type: "service" }],
+    [{ name: "Valid Product" }],
+    [{ name: "Valid Product", type: "service", status: "pending" }],
+    [{ name: "Valid Product", type: "service", unexpected: "value" }],
+  ])("rejects invalid product payloads", async (payload) => {
+    const response = await request(
+      "/api/workspace/create-product",
+      "POST",
+      payload,
+      admin,
+      { "workspace-id": workspaceId },
+    );
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error).toBe("Invalid request body");
+  });
+
+  it("rejects names that cannot produce a product slug", async () => {
+    const response = await request(
+      "/api/workspace/create-product",
+      "POST",
+      { name: "!!!", type: "service" },
+      admin,
+      { "workspace-id": workspaceId },
+    );
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({
+      error: "Product name cannot generate a valid slug",
+    });
+  });
+
+  it("creates a product with a normalized slug and trimmed fields", async () => {
+    const name = `Crème Brûlée ${suffix}`;
+    const response = await request(
+      "/api/workspace/create-product",
+      "POST",
+      {
+        name: ` ${name} `,
+        type: "service",
+        description: "  Product details  ",
+        status: "archived",
+      },
+      admin,
+      { "workspace-id": workspaceId },
+    );
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toMatchObject({
+      success: true,
+      message: "Product created successfully",
+      product: {
+        workspace_id: workspaceId,
+        name,
+        type: "service",
+        description: "Product details",
+        status: "archived",
+        slug: `creme-brulee-${suffix}`,
+        id: expect.any(String),
+      },
+    });
+    const stored = await pool.query<{ slug: string }>(
+      `SELECT slug FROM workspace_products
+       WHERE workspace_id = $1 AND name = $2`,
+      [workspaceId, name],
+    );
+    expect(stored.rows).toEqual([{ slug: `creme-brulee-${suffix}` }]);
+  });
+
+  it("defaults the product status to active and description to null", async () => {
+    const response = await request(
+      "/api/workspace/create-product",
+      "POST",
+      { name: `Basic Product ${suffix}`, type: "service" },
+      admin,
+      { "workspace-id": workspaceId },
+    );
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json().product).toMatchObject({
+      description: null,
+      status: "active",
+    });
+  });
+
+  it("returns a conflict when the product slug already exists", async () => {
+    const payload = {
+      name: `Duplicate Product ${suffix}`,
+      type: "service",
+    };
+    const first = await request(
+      "/api/workspace/create-product",
+      "POST",
+      payload,
+      admin,
+      { "workspace-id": workspaceId },
+    );
+    const duplicate = await request(
+      "/api/workspace/create-product",
+      "POST",
+      payload,
+      admin,
+      { "workspace-id": workspaceId },
+    );
+
+    expect(first.statusCode).toBe(201);
+    expect(duplicate.statusCode).toBe(409);
+    expect(duplicate.json()).toEqual({
+      error: "A product with this slug already exists",
+    });
+  });
 });
 
 describe("workspace creation", () => {

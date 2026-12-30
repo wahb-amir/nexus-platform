@@ -26,7 +26,7 @@ export function makeRequest(
     | "OPTIONS"
     | "HEAD"
     | "QUERY",
-  payload?: Record<string, string>,
+  payload?: Record<string, unknown>,
   options?: { headers?: Record<string, string> },
 ) {
   return getIntegrationApp().inject({

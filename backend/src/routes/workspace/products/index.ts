@@ -13,7 +13,7 @@ function createSlug(name: string): string {
 
 const ProductBodySchema = z
   .object({
-    name: z.string().trim().min(3).max(128),
+    name: z.string().trim().min(3).max(100),
 
     type: z.string(),
 
@@ -71,7 +71,7 @@ const workspaceProductsRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       const result = await pool.query(
-        `INSERT INTO products (
+        `INSERT INTO workspace_products (
                     workspace_id,
                     name,
                     type,

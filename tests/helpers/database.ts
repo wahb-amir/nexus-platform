@@ -64,6 +64,14 @@ export async function startTestDatabase(): Promise<Pool> {
   return pool;
 }
 
+export function connectTestDatabase(connectionString: string): Pool {
+  pool = new Pool({
+    connectionString,
+    max: 10,
+  });
+  return pool;
+}
+
 export async function stopTestDatabase(): Promise<void> {
   await pool?.end();
   const activeContainer = container;

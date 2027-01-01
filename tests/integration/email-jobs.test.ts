@@ -38,8 +38,8 @@ describe("email job repository concurrency", () => {
   async function createTemplate(): Promise<string> {
     const name = `email-worker-test-${randomUUID()}`;
     const result = await pool.query<{ id: string }>(
-      `INSERT INTO email_templates (name, subject, text_content)
-       VALUES ($1, 'Test subject', 'Test body')
+      `INSERT INTO email_templates (name, subject, text_content, schema)
+       VALUES ($1, 'Test subject', 'Test body', '{}'::jsonb)
        RETURNING id`,
       [name],
     );

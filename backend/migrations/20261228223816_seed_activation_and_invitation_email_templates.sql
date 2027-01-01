@@ -9,6 +9,7 @@ INSERT INTO public.email_templates (
   subject,
   html_content,
   text_content,
+  schema,
   is_active,
   description
 )
@@ -118,6 +119,49 @@ Challenge Reference: {{challenge_id}}
 If you did not expect this activation email, you can safely ignore it or contact Butt Networks Operations Support.
 
 © {{year}} Butt Networks • Nexus Platform$text$,
+    $json${
+  "user_name": {
+    "type": "string",
+    "label": "User Name",
+    "required": true,
+    "trim": true,
+    "minLength": 1
+  },
+  "otp": {
+    "type": "string",
+    "label": "One-Time Passcode",
+    "required": true,
+    "trim": true,
+    "pattern": "^\\d{6}$"
+  },
+  "expires_in": {
+    "type": "string",
+    "label": "Expiration Window",
+    "required": true,
+    "trim": true,
+    "minLength": 1
+  },
+  "verification_url": {
+    "type": "url",
+    "label": "Verification URL",
+    "required": true
+  },
+  "challenge_id": {
+    "type": "string",
+    "label": "Challenge ID",
+    "required": true,
+    "trim": true,
+    "minLength": 1
+  },
+  "year": {
+    "type": "digits",
+    "label": "Copyright Year",
+    "required": true,
+    "integer": true,
+    "min": 2020,
+    "max": 2100
+  }
+}$json$::jsonb,
     true,
     'Initial account activation and verification email for Butt Networks Nexus Platform, containing the app verification URL (with challengeId) and one-time passcode (OTP).'
   ),
@@ -239,6 +283,62 @@ This invitation expires in {{expires_in}}.
 If you were not expecting this invitation, you can safely ignore this email or contact {{owner_name}}.
 
 © {{year}} Butt Networks • Nexus Platform$text$,
+    $json${
+  "user_name": {
+    "type": "string",
+    "label": "User Name",
+    "required": true,
+    "trim": true,
+    "minLength": 1
+  },
+  "owner_name": {
+    "type": "string",
+    "label": "Workspace Owner Name",
+    "required": true,
+    "trim": true,
+    "minLength": 1
+  },
+  "workspace_name": {
+    "type": "string",
+    "label": "Workspace Name",
+    "required": true,
+    "trim": true,
+    "minLength": 1
+  },
+  "workspace_description": {
+    "type": "textarea",
+    "label": "Workspace Description",
+    "required": false,
+    "trim": true
+  },
+  "role": {
+    "type": "string",
+    "label": "Assigned Role",
+    "required": true,
+    "trim": true,
+    "minLength": 1
+  },
+  "invite_url": {
+    "type": "url",
+    "label": "Invitation URL",
+    "required": true
+  },
+  "expires_in": {
+    "type": "string",
+    "label": "Expiration Window",
+    "required": true,
+    "trim": true,
+    "minLength": 1
+  },
+  "year": {
+    "type": "digits",
+    "label": "Copyright Year",
+    "required": true,
+    "integer": true,
+    "min": 2020,
+    "max": 2100
+  }
+}$json$::jsonb,
     true,
     'Workspace invitation email for Butt Networks Nexus Platform, including workspace name, optional description, assigned user role, workspace owner, and invitation URL.'
   )

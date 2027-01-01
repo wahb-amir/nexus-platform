@@ -2,7 +2,8 @@ import type { ClaimedEmailJob } from "@/types/email.js";
 import { decryptOtp } from "@/utils/encryption.js";
 import type { createEmailJobsRepository } from "./index.js";
 import { EmailDeliveryError, sendEmail } from "./resend.provider.js";
-
+import type { FormSchemaDefinition } from "@/lib/validation/compile-schema.js";
+import { compileValidationSchema } from "@/lib/validation/compile-schema.js";
 type EmailJobStore = Pick<
   ReturnType<typeof createEmailJobsRepository>,
   "markEmailJobSent" | "retryEmailJob" | "failEmailJob"
@@ -88,9 +89,6 @@ export async function processEmailJob(
 
   try {
     const payload = getPayloadObject(job.payload);
-
-    // TODO: Add comprehensive email payload validation based on the selected
-    // email template before rendering or sending the message.
     if (job.type === "account_activation") {
       const encryptedOtp = payload.otp;
       if (isEncryptedOtp(encryptedOtp)) {
@@ -110,14 +108,32 @@ export async function processEmailJob(
       }
     }
 
-    const subject = renderTemplate(job.subject, payload);
+    const schema: FormSchemaDefinition = {
+      fields: Object.entries(job.schema).map(([name, definition]) => ({
+        ...definition,
+        name,
+      })),
+    };
+    const validator = compileValidationSchema(schema);
+    const validation = validator.validate(payload);
+
+    if (!validation.ok) {
+      throw new EmailDeliveryError(
+        `Payload validation failed: ${JSON.stringify(validation.errors)}`,
+        "TEMPLATE_RENDER_FAILED",
+        false,
+      );
+    }
+
+    const validatedPayload = validation.data;
+    const subject = renderTemplate(job.subject, validatedPayload);
     const html =
       job.html_content !== null && job.html_content !== undefined
-        ? renderTemplate(job.html_content, payload)
+        ? renderTemplate(job.html_content, validatedPayload)
         : undefined;
     const text =
       job.text_content !== null && job.text_content !== undefined
-        ? renderTemplate(job.text_content, payload)
+        ? renderTemplate(job.text_content, validatedPayload)
         : undefined;
     const content =
       html !== undefined

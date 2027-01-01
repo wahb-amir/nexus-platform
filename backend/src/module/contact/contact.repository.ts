@@ -1,4 +1,4 @@
-import type { FormSchemaDefinition } from "./validation/compile-schema.js";
+import type { FormSchemaDefinition } from "@/lib/validation/compile-schema.js";
 import { pool } from "@/db.js";
 
 export type LoadFormVersionResult =

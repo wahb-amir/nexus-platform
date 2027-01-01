@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// 1. Types for the raw schema stored in Postgres (jsonb)
+// Types for schema definitions.
 type BaseField = {
   name: string;
   required?: boolean;
@@ -14,7 +14,7 @@ export type FieldDefinition =
       minLength?: number;
       maxLength?: number;
       trim?: boolean;
-      pattern?: string; // Optional regex string (e.g. postal code, order ID)
+      pattern?: string; 
     })
   | (BaseField & {
       type: "digits";

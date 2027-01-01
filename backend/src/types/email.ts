@@ -1,3 +1,16 @@
+import type { FieldDefinition } from "@/lib/validation/compile-schema.js";
+
+type EmailTemplateFieldDefinition = FieldDefinition extends infer Field
+  ? Field extends { name: string }
+    ? Omit<Field, "name"> & { label?: string }
+    : never
+  : never;
+
+export type EmailTemplateSchema = Record<
+  string,
+  EmailTemplateFieldDefinition
+>;
+
 export type EmailJobStatus = "pending" | "processing" | "sent" | "failed";
 
 export type EmailErrorCode =
@@ -45,6 +58,7 @@ export interface ClaimedEmailJob extends EmailJob {
   subject: string;
   html_content: string;
   text_content: string | null;
+  schema: EmailTemplateSchema;
 }
 
 export interface EmailJobResult {

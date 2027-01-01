@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileValidationSchema } from "@/module/contact/validation/compile-schema.js";
+import { compileValidationSchema } from "@/lib/validation/compile-schema.js";
 
 describe("compiled form validation", () => {
   it("accepts valid field data and trims configured strings", () => {

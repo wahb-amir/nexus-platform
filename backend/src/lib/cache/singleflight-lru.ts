@@ -2,7 +2,7 @@ import { LRUCache } from "lru-cache";
 import {
   CompiledValidator,
   compileValidationSchema,
-} from "@/module/contact/validation/compile-schema.js";
+} from "@/lib/validation/compile-schema.js";
 import {
   loadFormVersion,
   LoadFormVersionResult,

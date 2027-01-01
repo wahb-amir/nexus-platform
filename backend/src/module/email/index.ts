@@ -153,7 +153,8 @@ export function createEmailJobsRepository(pool: Pool) {
         t.version AS template_version,
         t.subject,
         t.html_content,
-        t.text_content
+        t.text_content,
+        t.schema
       FROM claimed c
       JOIN email_templates t
         ON t.id = c.template_id;

@@ -34,7 +34,7 @@ function makeJob(overrides: Partial<ClaimedEmailJob> = {}): ClaimedEmailJob {
     type: "notification",
     recipient: "recipient@example.test",
     template_id: "template-1",
-    payload: { user: { name: "Ada" }, unused: null },
+    payload: { user_name: "Ada" },
     status: "processing",
     attempts: 1,
     max_attempts: 5,
@@ -47,9 +47,12 @@ function makeJob(overrides: Partial<ClaimedEmailJob> = {}): ClaimedEmailJob {
     created_at: new Date(),
     template_name: "test",
     template_version: 1,
-    subject: "Hello {{ user.name }}",
-    html_content: "<p>{{user.name}} {{missing.value}}</p>",
-    text_content: "Hi {{user.name}}",
+    subject: "Hello {{ user_name }}",
+    html_content: "<p>{{user_name}} {{missing.value}}</p>",
+    text_content: "Hi {{user_name}}",
+    schema: {
+      user_name: { type: "string", required: true },
+    },
     ...overrides,
   };
 }
@@ -72,7 +75,7 @@ describe("processEmailJob", () => {
     mocks.sendEmail.mockResolvedValue({ id: "provider-message-1" });
   });
 
-  it("renders nested template values, removes missing values, and marks success", async () => {
+  it("renders template values, removes missing values, and marks success", async () => {
     const store = makeStore();
     const job = makeJob();
 
@@ -101,6 +104,9 @@ describe("processEmailJob", () => {
       makeJob({
         type: "account_activation",
         payload: { otp: encryptedOtp },
+        schema: {
+          otp: { type: "string", required: true, pattern: "^\\d{6}$" },
+        },
         subject: "Your code is {{otp}}",
         html_content: "",
         text_content: "Your code is {{otp}}",
@@ -118,6 +124,9 @@ describe("processEmailJob", () => {
         id: "legacy-job",
         type: "account_activation",
         payload: { otp: "987654" },
+        schema: {
+          otp: { type: "string", required: true, pattern: "^\\d{6}$" },
+        },
         subject: "Your code is {{otp}}",
         html_content: "",
         text_content: "Your code is {{otp}}",
@@ -150,6 +159,27 @@ describe("processEmailJob", () => {
       "worker-1",
       "TEMPLATE_RENDER_FAILED",
       "Invalid OTP in account activation email",
+    );
+    expect(store.retryEmailJob).not.toHaveBeenCalled();
+  });
+
+  it("permanently fails payloads that violate the selected template schema before sending", async () => {
+    const store = makeStore();
+    const job = makeJob({
+      payload: { invite_url: "not-a-url" },
+      schema: {
+        invite_url: { type: "url", required: true },
+      },
+    });
+
+    await processEmailJob(job, "worker-1", store);
+
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(store.failEmailJob).toHaveBeenCalledWith(
+      job.id,
+      "worker-1",
+      "TEMPLATE_RENDER_FAILED",
+      expect.stringMatching(/Payload validation failed.*invite_url/),
     );
     expect(store.retryEmailJob).not.toHaveBeenCalled();
   });

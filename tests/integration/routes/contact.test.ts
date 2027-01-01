@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
+import { hashToken, signJwt } from "@/utils/token.js";
 import { getTestPool } from "../../helpers/database.js";
 import { makeRequest } from "../../helpers/request.js";
 
@@ -17,9 +18,53 @@ let workspaceId: string;
 let productId: string;
 let formId: string;
 let formVersionId: string;
+let userIds: string[];
+let extraWorkspaceIds: string[];
 
 async function submit(payload: Record<string, unknown>) {
   return makeRequest("/api/contact/submit", "POST", payload);
+}
+
+async function createWorkspaceUser(
+  role: "owner" | "admin" | "member",
+): Promise<{ token: string }> {
+  const inserted = await pool.query<{ id: string }>(
+    `INSERT INTO users (username, email, password_hash, role, status)
+     VALUES ($1, $2, 'unused-test-hash', 'user', 'verified')
+     RETURNING id`,
+    [`contact-${role}-${suffix}`, `contact-${role}-${suffix}@example.test`],
+  );
+  const userId = inserted.rows[0]!.id;
+  userIds.push(userId);
+
+  const sessionId = randomUUID();
+  await pool.query(
+    `INSERT INTO sessions (sid, user_id, refresh_token_hash)
+     VALUES ($1, $2, $3)`,
+    [sessionId, userId, hashToken(randomUUID())],
+  );
+  await pool.query(
+    `INSERT INTO workspace_members
+       (workspace_id, user_id, role, status, joined_at)
+     VALUES ($1, $2, $3, 'active', NOW())`,
+    [workspaceId, userId, role],
+  );
+
+  return { token: signJwt({ sub: userId, sid: sessionId }) };
+}
+
+function getForms(
+  user?: { token: string },
+  requestWorkspaceId: string | null = workspaceId,
+) {
+  return makeRequest("/api/contact/get-forms", "GET", undefined, {
+    headers: {
+      ...(user ? { authorization: `Bearer ${user.token}` } : {}),
+      ...(requestWorkspaceId !== null
+        ? { "workspace-id": requestWorkspaceId }
+        : {}),
+    },
+  });
 }
 
 beforeEach(async () => {
@@ -29,6 +74,8 @@ beforeEach(async () => {
   }
   pool = testPool;
   suffix = randomUUID().replaceAll("-", "");
+  userIds = [];
+  extraWorkspaceIds = [];
 
   const workspace = await pool.query<{ id: string }>(
     `INSERT INTO workspaces (name, slug)
@@ -72,10 +119,17 @@ afterEach(async () => {
     "DELETE FROM contact_form_submission WHERE product_id = $1",
     [productId],
   );
+  await pool.query("DELETE FROM workspaces WHERE id = ANY($1::uuid[])", [
+    extraWorkspaceIds,
+  ]);
   await pool.query("DELETE FROM workspaces WHERE id = $1", [workspaceId]);
+  await pool.query("DELETE FROM sessions WHERE user_id = ANY($1::uuid[])", [
+    userIds,
+  ]);
+  await pool.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [userIds]);
 });
 
-describe("public contact submission route", () => {
+describe("contact routes", () => {
   it("requires a non-empty form version ID and payload", async () => {
     const missingVersion = await submit({ payload: { name: "Ada" } });
     const missingPayload = await submit({ formVersionId });
@@ -207,6 +261,112 @@ describe("public contact submission route", () => {
     expect(stale.json()).toEqual({
       ok: false,
       error: "Invalid form submission",
+    });
+  });
+
+  describe("private contact forms route", () => {
+    it("requires authentication and a workspace ID", async () => {
+      const unauthenticated = await getForms();
+      const owner = await createWorkspaceUser("owner");
+      const missingWorkspace = await getForms(owner, null);
+
+      expect(unauthenticated.statusCode).toBe(401);
+      expect(missingWorkspace.statusCode).toBe(400);
+      expect(missingWorkspace.json()).toEqual({ error: "Missing workspaceId" });
+    });
+
+    it("denies users without an allowed workspace role", async () => {
+      const member = await createWorkspaceUser("member");
+      const response = await getForms(member);
+
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toEqual({ error: "Forbidden" });
+    });
+
+    it("returns only workspace forms and preserves forms without an active version", async () => {
+      const owner = await createWorkspaceUser("owner");
+      const emptyVersionForm = await pool.query<{ id: string }>(
+        `INSERT INTO contact_form (product_id, form_key)
+         VALUES ($1, $2)
+         RETURNING id`,
+        [productId, `no-version-${suffix}`],
+      );
+
+      const otherWorkspace = await pool.query<{ id: string }>(
+        `INSERT INTO workspaces (name, slug)
+         VALUES ($1, $2)
+         RETURNING id`,
+        [`Other Contact Workspace ${suffix}`, `other-contact-${suffix}`],
+      );
+      const otherWorkspaceId = otherWorkspace.rows[0]!.id;
+      extraWorkspaceIds.push(otherWorkspaceId);
+
+      const otherProduct = await pool.query<{ id: string }>(
+        `INSERT INTO workspace_products (workspace_id, name, slug, type)
+         VALUES ($1, $2, $3, 'service')
+         RETURNING id`,
+        [
+          otherWorkspaceId,
+          `Other Contact Product ${suffix}`,
+          `other-contact-product-${suffix}`,
+        ],
+      );
+      const otherForm = await pool.query<{ id: string }>(
+        `INSERT INTO contact_form (product_id, form_key)
+         VALUES ($1, $2)
+         RETURNING id`,
+        [otherProduct.rows[0]!.id, `other-${suffix}`],
+      );
+
+      const response = await getForms(owner);
+      const body = response.json() as {
+        ok: boolean;
+        forms: Array<{
+          formId: string;
+          productId: string;
+          enabled: boolean;
+          activeVersionId: string | null;
+          formVersionId: string | null;
+          schema: unknown;
+        }>;
+      };
+
+      expect(response.statusCode).toBe(200);
+      expect(body.ok).toBe(true);
+      expect(body.forms).toHaveLength(2);
+      expect(body.forms.map((form) => form.formId)).not.toContain(
+        otherForm.rows[0]!.id,
+      );
+      expect(body.forms).toContainEqual(
+        expect.objectContaining({
+          formId: formId,
+          productId,
+          activeVersionId: formVersionId,
+          formVersionId,
+          schema: formSchema,
+        }),
+      );
+      expect(body.forms).toContainEqual(
+        expect.objectContaining({
+          formId: emptyVersionForm.rows[0]!.id,
+          productId,
+          activeVersionId: null,
+          formVersionId: null,
+          schema: null,
+        }),
+      );
+    });
+
+    it("returns an empty list when the workspace has no forms", async () => {
+      const owner = await createWorkspaceUser("owner");
+      await pool.query("DELETE FROM contact_form WHERE product_id = $1", [
+        productId,
+      ]);
+
+      const response = await getForms(owner);
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ ok: true, forms: [] });
     });
   });
 });

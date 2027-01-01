@@ -1,8 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { getValidator } from "@/lib/cache/singleflight-lru.js";
+import { safeDatabaseErrorResponse } from "@/lib/errors/database.js";
 import { pool } from "@/db.js";
-
-type DatabaseError = Error & { code?: unknown };
 
 class FormVersionUnavailableError extends Error {
   constructor(
@@ -13,49 +12,6 @@ class FormVersionUnavailableError extends Error {
     this.name = "FormVersionUnavailableError";
   }
 }
-
-const safeDatabaseErrorResponse = (
-  error: unknown,
-): { statusCode: number; message: string } => {
-  if (error instanceof FormVersionUnavailableError) {
-    return { statusCode: error.statusCode, message: error.message };
-  }
-
-  if (!(error instanceof Error)) {
-    return { statusCode: 500, message: "Internal server error" };
-  }
-
-  const code =
-    typeof (error as DatabaseError).code === "string"
-      ? ((error as DatabaseError).code as string)
-      : undefined;
-
-  if (code === "23505") {
-    return { statusCode: 409, message: "Duplicate form submission" };
-  }
-
-  if (
-    code?.startsWith("22") ||
-    code === "23503" ||
-    code === "23514" ||
-    code === "P0001"
-  ) {
-    return { statusCode: 400, message: "Invalid form submission" };
-  }
-
-  if (
-    code?.startsWith("08") ||
-    code === "53300" ||
-    code === "53400" ||
-    code === "57P01" ||
-    code === "57P02" ||
-    code === "57P03"
-  ) {
-    return { statusCode: 503, message: "Service temporarily unavailable" };
-  }
-
-  return { statusCode: 500, message: "Internal server error" };
-};
 
 interface SubmitBody {
   formVersionId?: unknown;
@@ -123,7 +79,16 @@ const contactRoutes: FastifyPluginAsync = async (fastify) => {
     } catch (error) {
       fastify.log.error(error);
 
-      const { statusCode, message } = safeDatabaseErrorResponse(error);
+      if (error instanceof FormVersionUnavailableError) {
+        return reply
+          .code(error.statusCode)
+          .send({ ok: false as const, error: error.message });
+      }
+
+      const { statusCode, message } = safeDatabaseErrorResponse(error, {
+        duplicate: "Duplicate form submission",
+        invalid: "Invalid form submission",
+      });
       return reply
         .code(statusCode)
         .send({ ok: false as const, error: message });
